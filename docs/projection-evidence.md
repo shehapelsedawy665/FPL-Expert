@@ -118,3 +118,38 @@ held-out seasons average 54.6, 52.0 and 56.8 a gameweek. Every full season
 measured here is below the pace the target asks for, so the remaining headroom
 is in the projection itself and in the captaincy decision, not in the rules
 wrapped around them.
+
+## Structural defending, and why the level cannot be calibrated (2026-27 work)
+
+The projection was cheap on defenders and keepers in the 2024-25 holdout: their
+actual average was 2.32 and 2.87 points a game against 2.06 and 2.60 projected,
+while midfielders landed exactly (2.87 against 2.87). Four structural features
+were added to price the defensive side of the fixture directly: goals expected
+against this opponent (own defence blended with the opponent's scoring rate,
+venue-adjusted), the clean-sheet probability that follows, the points that
+probability pays by position, and expected save points for keepers.
+
+Held-out 2024-25, same model with and without them, by position:
+
+| Position | Correlation | Error | Top fifteen |
+| --- | --- | --- | --- |
+| GK | 0.263 to 0.258 | 1.96 to 1.97 | 4.07 to 4.07 |
+| DEF | 0.306 to 0.305 | 2.04 to 2.05 | 3.33 to 3.60 |
+| MID | 0.304 to 0.303 | 2.06 to 2.06 | 8.07 to 8.53 |
+| FWD | 0.258 to 0.264 | 2.80 to 2.76 | 4.93 to 5.33 |
+
+Ranking quality is flat and the top of each position improves. Through the season
+harness the three seasons move to 2097.7, 1964.7 and 2192.7 from 2074.3, 1976.0
+and 2159.7, which is +45 over three seasons.
+
+The level gap does not generalise. A calibration fitted on a season the model
+never saw (fit 2022-23, score 2023-24) asks for keepers 0.81, defenders 1.02,
+midfielders 1.06, forwards 1.16 - keepers scaled down, the opposite of what
+2024-25 shows. Applied to 2024-25 it costs 74 points. A running in-season
+calibration loses 40.7, 18.4 and 11.7. Both are rejected, so no fixed level
+correction ships.
+
+On the 2026-27 replay, which is observed rather than blind, the structural
+features take the total from 544 to 508 over GW1-11. The prior-season gain did
+not carry over. Recorded as it happened, not acted on: acting on it would mean
+tuning on the season that is supposed to be the test.
