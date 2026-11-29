@@ -161,6 +161,33 @@ Version 2 of the GW1 simulation (scripts/simulate_from_gw1.ts) builds the initia
 
 The honest limit, measured: playing the same squad with hindsight on the armband and the eleven was worth 645 points, which is his level, not a clear margin. Its own bench scored almost nothing all season, so the shortfall is captaincy plus the weeks its eleven differed from the best one, not squad depth. A clear margin over a decent human manager is not available from public prior data over eleven gameweeks, and the scripts say so rather than tuning until the number looks good.
 
+## What other FPL projection tools do, and what this one could reproduce
+
+I read the public methodology pages of the tools that publish one, then implemented the parts that need only free data. Sources, all read on 29 November 2026:
+
+- FPL Review, "Massive Data Model" and "xMins (Expected Minutes)": https://docs.fplreview.com/the-model/projections/massive-data-model/ and https://docs.fplreview.com/the-model/projections/xmins/
+- FPL Toolkit, "How the FPL projections are made": https://www.fpltoolkit.co.uk/projections/methodology
+- FPL Analytics, "How our xP model works": https://fplanalyticsdashboard.com/news/how-our-xp-model-works
+- FPL Wire, "How fplwire predicts FPL points": https://www.fplwire.com/how-fplwire-predicts-fpl-points-our-expected-points-model-explained/
+- fplanalytic, "Methodology": https://fplanalytic.com/methodology
+- Open source, for example https://github.com/daniel-mehta/fpl-forecast and https://github.com/callumfm/dixon-coles
+
+What is public in those pages: the shape of the model (team attack and defence ratings, Poisson scorelines, player per-90 rates with a four-match half-life shrunk towards a prior worth three matches, minutes modelled separately from quality, points assembled event by event under the FPL rules), the validation protocol (walk-forward, Spearman rank correlation, CRPS), and headline results. FPL Analytics, for example, reports a rank correlation of 0.286 against 0.158 for season points-per-game.
+
+What is proprietary or unavailable to us: bookmaker expected goals and anytime-scorer prices, press-conference and team-news parsing, elite managers' ownership, bonus tables fitted on last season's match events, machine-learned ensembles and human overrides. None of that is behind a free API.
+
+`services/xp_engine.ts` implements the public part: team ratings fitted on team expected goals derived from the player match histories and shrunk towards the league average, Poisson scorelines for clean sheets and goals conceded, recency-weighted player rates with shrinkage, a separate minutes model, and event-by-event scoring including the 60-minute appearance point and the goals-conceded deduction.
+
+Measured honestly, in the same GW1-11 simulation and protocol as above (tuned on GW1-6, held out GW7-11):
+
+| Projection | Points GW1-11 | Against his 638 |
+| --- | --- | --- |
+| Per-90 rates with fixture multipliers (the current app model) | 553 | -85 |
+| Event-based engine, first version | 396 | -242 |
+| Event-based engine, after fixing the share and scale of team goals | 349 | -289 |
+
+So the public method, implemented without the market and news inputs, did not beat the simpler model: its squads never contained a player above 7.2m, because without odds, team news and a fitted bonus model it undervalues the top of the range. That is a real finding, not a tuning failure: the pieces that make the commercial tools better are exactly the pieces we cannot get for free. The engine is kept in the repository with tests because it is the right skeleton to build on if a free odds source is ever wired in, but the app still ships the per-90 projection.
+
 ## Docker
 
 ```bash
