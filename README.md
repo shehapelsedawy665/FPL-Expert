@@ -153,9 +153,13 @@ The model as a full manager, one free transfer per gameweek, no hits, no chips, 
 | --- | --- | --- |
 | From his real GW4 squad | 380 | his 440 |
 | From his real GW4 squad, 2 transfers per gameweek | 430 | his 440 |
-| From scratch at GW1 (squad built on last season's data) | 528 | his 638 |
+| From scratch at GW1 (squad built on last season's data) | 553 | his 638 |
 
-So the captaincy model helps (the same simulation with the old projection scored 392 and 409) and the full-manager comparison is still behind him. Building the GW1 squad from last season's aggregates also cannot see new signings, which is part of the gap.
+So the captaincy model helps (the same simulation with the old projection scored 392 and 409) and the full-manager comparison is still behind him.
+
+Version 2 of the GW1 simulation (scripts/simulate_from_gw1.ts) builds the initial fifteen to maximise the STARTING ELEVEN's expected points rather than the fifteen-man total, judges transfers by how much they improve the eleven, and gives players with no Premier League history a positional and price-based prior so they can be picked. That took the GW1 run from 528 to 553 (tuning window GW1-6: 310 against his 377; held out GW7-11: 243 against his 261).
+
+The honest limit, measured: playing the same squad with hindsight on the armband and the eleven was worth 645 points, which is his level, not a clear margin. Its own bench scored almost nothing all season, so the shortfall is captaincy plus the weeks its eleven differed from the best one, not squad depth. A clear margin over a decent human manager is not available from public prior data over eleven gameweeks, and the scripts say so rather than tuning until the number looks good.
 
 ## Docker
 
