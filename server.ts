@@ -5,6 +5,9 @@ import cors from "cors";
 import {
   fetchBootstrapData,
   fetchFixtures,
+  fetchTeamHistory,
+  getNextEvent,
+  formatDeadlineCountdown,
   fetchPlayerSummary,
   fetchTeamData,
   getSharedPlayerHistories,
@@ -62,9 +65,18 @@ import {
   getExpertRecommendations,
   EXPERT_ADVISOR_VERSION,
 } from "./services/expert_advisor";
+import {
+  deriveChipAvailability,
+  evaluateChips,
+  selectBestLegalXi,
+  selectBestSquad,
+  CHIP_ENGINE_VERSION,
+  type ChipRecommendation,
+} from "./services/chip_engine";
+import { buildDecisionSquadFromPlayers } from "./services/decision_engine";
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
 app.use(express.json());
@@ -73,6 +85,224 @@ app.use(express.urlencoded({ extended: true }));
 // Configure static file serving
 const staticDir = path.join(process.cwd(), "static");
 app.use("/static", express.static(staticDir));
+
+// Saved team id, deadline banner and chip helpers
+const TEAM_COOKIE = "fpl_team_id";
+const TEAM_COOKIE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 180;
+
+function readTeamCookie(cookieHeader: string | undefined): string {
+  if (!cookieHeader) return "";
+  for (const part of cookieHeader.split(";")) {
+    const [rawName, ...rest] = part.split("=");
+    if (!rawName || rawName.trim() !== TEAM_COOKIE) continue;
+    const value = rest.join("=").trim();
+    return /^[0-9]+$/.test(value) ? value : "";
+  }
+  return "";
+}
+
+function parseTeamId(raw: any): number | null {
+  const value = parseInt(String(raw ?? "").trim(), 10);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Adds the saved team id and the next deadline to every rendered page. The
+ * banner is optional, so a failure here never blocks a page.
+ */
+app.use(async (req: Request, res: Response, next: any) => {
+  res.locals.team_id = readTeamCookie(req.headers.cookie);
+  res.locals.next_event = null;
+  res.locals.deadline_label = "";
+
+  if (process.env.VITEST || process.env.NODE_ENV === "test") return next();
+  if (req.method !== "GET") return next();
+  if (req.path.startsWith("/api") || req.path.startsWith("/static")) return next();
+
+  try {
+    const bootstrap = await fetchBootstrapData();
+    const nextEvent = getNextEvent(bootstrap.events);
+    if (nextEvent) {
+      res.locals.next_event = nextEvent;
+      res.locals.deadline_label = formatDeadlineCountdown(nextEvent.ms_until_deadline);
+    }
+  } catch {
+    // No deadline banner when FPL data is unreachable.
+  }
+
+  return next();
+});
+
+/**
+ * Every player projected with the same pipeline the squad analysis uses, so
+ * chip estimates are comparable with the numbers shown on My Team.
+ * Cached for ten minutes: the pool projection is the expensive part.
+ */
+let poolProjectionCache: { built_at: number; players: Array<Record<string, any>> } | null = null;
+const POOL_PROJECTION_TTL_MS = 10 * 60 * 1000;
+
+async function getPoolProjections(): Promise<Array<Record<string, any>>> {
+  if (poolProjectionCache && Date.now() - poolProjectionCache.built_at < POOL_PROJECTION_TTL_MS) {
+    return poolProjectionCache.players;
+  }
+
+  const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+  const rated = addRatings(
+    addFixtureData(bootstrap.players, fixtures, bootstrap.teams, bootstrap.gameweek_boundary),
+    {
+      referenceGameweek: bootstrap.reference_gameweek,
+      boundary: bootstrap.gameweek_boundary,
+      snapshot: bootstrap.snapshot,
+      recentHistoryByPlayer: getSharedPlayerHistories(),
+    }
+  );
+
+  const projected = buildDecisionSquadFromPlayers({
+    players: rated,
+    snapshot: bootstrap.snapshot,
+    allFixtures: fixtures,
+    allTeams: bootstrap.teams,
+    playerHistories: getSharedPlayerHistories(),
+  });
+
+  const costById: Record<number, number> = {};
+  for (const player of rated) costById[player.id] = Number(player.now_cost) || 0;
+
+  const players = projected.map((player: any) => ({
+    player_id: player.id,
+    web_name: player.web_name,
+    element_type: player.element_type,
+    team_id: player.team_id,
+    now_cost: costById[player.id] || 0,
+    xpts: Number(player.decision_expected_points) || 0,
+  }));
+
+  poolProjectionCache = { built_at: Date.now(), players };
+  return players;
+}
+
+function sumBenchPoints(decisionEngine: any): number {
+  if (!decisionEngine) return 0;
+  const bench = [
+    decisionEngine.bench_goalkeeper,
+    ...(Array.isArray(decisionEngine.ordered_outfield_bench)
+      ? decisionEngine.ordered_outfield_bench
+      : []),
+  ].filter(Boolean);
+  return bench.reduce(
+    (total: number, player: any) => total + (Number(player.decision_expected_points) || 0),
+    0
+  );
+}
+
+export interface ChipReport {
+  version: string;
+  generated_at: string;
+  gameweek: number;
+  method: string;
+  pool_size: number;
+  scale_factor: number;
+  current_xi_points: number;
+  bench_points: number;
+  captain_points: number;
+  best_xi_points: number | null;
+  best_squad_points: number | null;
+  recommendations: ChipRecommendation[];
+}
+
+/**
+ * Chip report for one squad. Bench and captain gains come straight from the
+ * squad decision engine; wildcard and free hit compare the squad against the
+ * best legal XI / best affordable 15 from the whole player pool.
+ */
+async function buildChipReport(
+  teamId: number,
+  summary: Record<string, any>,
+  analysis: Record<string, any>,
+  currentGameweek: number
+): Promise<ChipReport | null> {
+  const decisionEngine = analysis?.decision_engine;
+  if (!decisionEngine) return null;
+
+  const [history, pool] = await Promise.all([
+    fetchTeamHistory(teamId).catch(() => ({})),
+    getPoolProjections().catch(() => [] as Array<Record<string, any>>),
+  ]);
+
+  const availability = deriveChipAvailability(history, currentGameweek);
+  const currentXiPoints = Number(decisionEngine.starting_xi_total_xpts) || 0;
+  const benchPoints = sumBenchPoints(decisionEngine);
+  const captainPoints = Number(decisionEngine.captain?.decision_expected_points) || 0;
+
+  let bestXiPoints: number | null = null;
+  let bestSquadPoints: number | null = null;
+  let scaleFactor = 1;
+
+  if (pool.length > 0) {
+    const poolById: Record<number, Record<string, any>> = {};
+    for (const player of pool) poolById[player.player_id] = player;
+
+    // The pool is projected without every player's full match history, which
+    // pulls its numbers down. Rescale it to this squad's own projection so the
+    // comparison is like for like.
+    const starters = Array.isArray(decisionEngine.starting_xi) ? decisionEngine.starting_xi : [];
+    const poolXiPoints = starters.reduce((total: number, player: any) => {
+      const poolPlayer = poolById[player.id];
+      return total + (poolPlayer ? poolPlayer.xpts : Number(player.decision_expected_points) || 0);
+    }, 0);
+
+    if (poolXiPoints > 0 && currentXiPoints > 0) {
+      scaleFactor = Math.min(3, Math.max(0.5, currentXiPoints / poolXiPoints));
+    }
+
+    const bestXi = selectBestLegalXi(pool as any);
+    bestXiPoints = Number((bestXi.points * scaleFactor).toFixed(2));
+
+    const budget = Number(summary?.squad_value) || 1000;
+    const bestSquad = selectBestSquad(pool as any, budget);
+    bestSquadPoints = Number((bestSquad.points * scaleFactor).toFixed(2));
+  }
+
+  const rawRecommendations = evaluateChips({
+    gameweek: currentGameweek,
+    availability,
+    current_xi_points: currentXiPoints,
+    bench_points: benchPoints,
+    captain_points: captainPoints,
+    best_xi_points: bestXiPoints,
+    best_squad_points: bestSquadPoints,
+  });
+
+  // Template-ready labels so the views stay logic-free.
+  const recommendations = rawRecommendations.map((chip) => ({
+    ...chip,
+    gain_display:
+      chip.estimated_gain === null || chip.estimated_gain === undefined
+        ? "—"
+        : `+${Number(chip.estimated_gain).toFixed(1)} xPts`,
+    status_label: chip.status.replace(/_/g, " "),
+    used_display:
+      Array.isArray(chip.used_events) && chip.used_events.length
+        ? `Used in GW${chip.used_events.join(", GW")}`
+        : "",
+  }));
+
+  return {
+    version: CHIP_ENGINE_VERSION,
+    generated_at: new Date().toISOString(),
+    gameweek: currentGameweek,
+    method:
+      "Bench Boost and Triple Captain use the squad decision engine. Free Hit and Wildcard compare your XI against the best legal XI and best affordable 15 from the whole player pool, rescaled to your squad's projection.",
+    pool_size: pool.length,
+    scale_factor: Number(scaleFactor.toFixed(3)),
+    current_xi_points: Number(currentXiPoints.toFixed(2)),
+    bench_points: Number(benchPoints.toFixed(2)),
+    captain_points: Number(captainPoints.toFixed(2)),
+    best_xi_points: bestXiPoints,
+    best_squad_points: bestSquadPoints,
+    recommendations,
+  };
+}
 
 // Configure Nunjucks view engine
 const templatesDir = path.join(process.cwd(), "templates");
@@ -267,7 +497,10 @@ app.get("/api/players", async (req: Request, res: Response) => {
 // My Team squad analysis
 app.get("/my-team", async (req: Request, res: Response) => {
   const teamIdRaw = req.query.team_id;
-  const teamIdStr = typeof teamIdRaw === "string" ? teamIdRaw.trim() : "";
+  const teamIdStr =
+    typeof teamIdRaw === "string" && teamIdRaw.trim()
+      ? teamIdRaw.trim()
+      : String(res.locals.team_id || "");
 
   if (!teamIdStr) {
     return res.render("my_team.html", {
@@ -275,6 +508,7 @@ app.get("/my-team", async (req: Request, res: Response) => {
       summary: null,
       analysis: null,
       squad_count: 0,
+      chip_report: null,
       news_feed: getGlobalNewsFeed().slice(0, 8),
       overrides_count: getGlobalAvailabilityOverrides().size,
       error: null,
@@ -290,6 +524,7 @@ app.get("/my-team", async (req: Request, res: Response) => {
       summary: null,
       analysis: null,
       squad_count: 0,
+      chip_report: null,
       news_feed: getGlobalNewsFeed().slice(0, 8),
       overrides_count: getGlobalAvailabilityOverrides().size,
       error: "Please enter a valid numeric FPL Team ID.",
@@ -340,11 +575,28 @@ app.get("/my-team", async (req: Request, res: Response) => {
       }
     );
 
+    const upcomingEvent = getNextEvent(bootstrap.events);
+    const chipGameweek = upcomingEvent?.id || bootstrap.reference_gameweek;
+
+    const chipReport = await buildChipReport(
+      teamId,
+      result.summary,
+      result.analysis,
+      chipGameweek
+    ).catch(() => null);
+
+    res.cookie(TEAM_COOKIE, String(teamId), {
+      maxAge: TEAM_COOKIE_MAX_AGE_MS,
+      sameSite: "lax",
+      httpOnly: false,
+    });
+
     res.render("my_team.html", {
       team_id: teamIdStr,
       summary: result.summary,
       analysis: result.analysis,
       squad_count: result.squad_count,
+      chip_report: chipReport,
       news_feed: getGlobalNewsFeed().slice(0, 8),
       overrides_count: getGlobalAvailabilityOverrides().size,
       error: null,
@@ -358,6 +610,7 @@ app.get("/my-team", async (req: Request, res: Response) => {
       summary: null,
       analysis: null,
       squad_count: 0,
+      chip_report: null,
       news_feed: getGlobalNewsFeed().slice(0, 8),
       overrides_count: getGlobalAvailabilityOverrides().size,
       error: error?.message || "FPL team data is temporarily unavailable.",
@@ -628,8 +881,14 @@ app.get("/api/projections", async (req: Request, res: Response) => {
 // JSON API: Transfer Decision Engine v1
 app.get("/api/transfers", async (req: Request, res: Response) => {
   try {
-    const teamIdParam = parseInt(String(req.query.team_id || "4107702"), 10);
-    const teamId = isNaN(teamIdParam) || teamIdParam <= 0 ? 4107702 : teamIdParam;
+    const teamIdRaw = String(req.query.team_id || readTeamCookie(req.headers.cookie) || "");
+    const teamIdParam = parseInt(teamIdRaw, 10);
+    if (isNaN(teamIdParam) || teamIdParam <= 0) {
+      return res.status(400).json({
+        error: "Provide a valid team_id (FPL Team ID) or open My Team once to save it.",
+      });
+    }
+    const teamId = teamIdParam;
 
     const horizonParam = parseInt(String(req.query.horizon || "5"), 10);
     const horizon = isNaN(horizonParam) || horizonParam <= 0 ? 5 : Math.min(horizonParam, 10);
@@ -705,8 +964,14 @@ app.get("/api/transfers", async (req: Request, res: Response) => {
 // JSON API: Sequential Transfer Trajectory Optimizer (Phase 6D)
 app.get("/api/transfers/sequential", async (req: Request, res: Response) => {
   try {
-    const teamIdParam = parseInt(String(req.query.team_id || "4107702"), 10);
-    const teamId = isNaN(teamIdParam) || teamIdParam <= 0 ? 4107702 : teamIdParam;
+    const teamIdRaw = String(req.query.team_id || readTeamCookie(req.headers.cookie) || "");
+    const teamIdParam = parseInt(teamIdRaw, 10);
+    if (isNaN(teamIdParam) || teamIdParam <= 0) {
+      return res.status(400).json({
+        error: "Provide a valid team_id (FPL Team ID) or open My Team once to save it.",
+      });
+    }
+    const teamId = teamIdParam;
 
     const horizonParam = parseInt(String(req.query.horizon || "5"), 10);
     const horizon = isNaN(horizonParam) ? 5 : Math.max(1, Math.min(8, horizonParam));
@@ -1236,6 +1501,86 @@ app.get("/expert-hub", async (req: Request, res: Response) => {
       error: error?.message || "Failed to load Expert Hub",
       request: buildRequestContext(req),
     });
+  }
+});
+
+// JSON API: next deadline
+app.get("/api/deadline", async (_req: Request, res: Response) => {
+  try {
+    const bootstrap = await fetchBootstrapData();
+    const nextEvent = getNextEvent(bootstrap.events);
+    if (!nextEvent) {
+      return res.json({ next_event: null, deadline_label: "", reference_gameweek: bootstrap.reference_gameweek });
+    }
+    res.json({
+      next_event: nextEvent,
+      deadline_label: formatDeadlineCountdown(nextEvent.ms_until_deadline),
+      reference_gameweek: bootstrap.reference_gameweek,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Failed to load the next deadline" });
+  }
+});
+
+// JSON API: chip recommendations for one squad
+app.get("/api/chips", async (req: Request, res: Response) => {
+  const teamId =
+    parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) {
+    return res.status(400).json({ error: "Provide a valid team_id (FPL Team ID)." });
+  }
+
+  try {
+    const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+    const teamData = await fetchTeamData(teamId, bootstrap.reference_gameweek);
+    const ratedPlayers = addRatings(
+      addFixtureData(bootstrap.players, fixtures, bootstrap.teams, bootstrap.gameweek_boundary),
+      {
+        referenceGameweek: bootstrap.reference_gameweek,
+        boundary: bootstrap.gameweek_boundary,
+        snapshot: bootstrap.snapshot,
+        recentHistoryByPlayer: {
+          ...(teamData.player_histories || {}),
+          ...getSharedPlayerHistories(),
+        },
+      }
+    );
+
+    const result = analyzeTeamSquad(
+      ratedPlayers,
+      teamData.picks,
+      teamData.entry,
+      teamData.gameweek,
+      teamData.entry_history,
+      {
+        snapshot: bootstrap.snapshot,
+        allFixtures: fixtures,
+        allTeams: bootstrap.teams,
+        playerHistories: {
+          ...(teamData.player_histories || {}),
+          ...getSharedPlayerHistories(),
+        },
+      }
+    );
+
+    const upcomingEvent = getNextEvent(bootstrap.events);
+    const chipReport = await buildChipReport(
+      teamId,
+      result.summary,
+      result.analysis,
+      upcomingEvent?.id || bootstrap.reference_gameweek
+    );
+
+    if (!chipReport) {
+      return res.status(409).json({
+        error: "Chip recommendations need a complete 15-player squad with projections.",
+      });
+    }
+
+    res.json(chipReport);
+  } catch (error: any) {
+    const status = error instanceof FPLTeamError ? 404 : 500;
+    res.status(status).json({ error: error?.message || "Failed to build chip recommendations" });
   }
 });
 

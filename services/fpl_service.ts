@@ -767,3 +767,70 @@ export function filterAndSortPlayers(
   });
 }
 
+
+export const FPL_ENTRY_HISTORY_URL =
+  "https://fantasy.premierleague.com/api/entry/{team_id}/history/";
+
+/**
+ * Entry history, used for chip usage. Chips are a nice-to-have: if the call
+ * fails the page still renders, it just shows no chip status.
+ */
+export async function fetchTeamHistory(teamId: number): Promise<Record<string, any>> {
+  if (!Number.isFinite(teamId) || teamId <= 0) return {};
+
+  const cacheKey = `team-history:${teamId}`;
+  const cached = responseCache.get(cacheKey);
+  if (cached) return cached;
+
+  const url = FPL_ENTRY_HISTORY_URL.replace("{team_id}", String(teamId));
+  try {
+    const payload = await fetchJson(url, "the FPL team history service");
+    const safe = payload && typeof payload === "object" ? payload : {};
+    responseCache.set(cacheKey, safe);
+    return safe;
+  } catch {
+    return {};
+  }
+}
+
+export interface NextEventInfo {
+  id: number;
+  name: string;
+  deadline_time: string;
+  ms_until_deadline: number;
+}
+
+/** The gameweek the manager is currently playing for, with its deadline. */
+export function getNextEvent(
+  events: Array<Record<string, any>> | null | undefined
+): NextEventInfo | null {
+  if (!Array.isArray(events) || events.length === 0) return null;
+  const now = Date.now();
+  const dated = events.filter((event) => event && typeof event.deadline_time === "string");
+  const next =
+    dated.find((event) => event.is_next) ||
+    dated.find(
+      (event) => !event.finished && new Date(event.deadline_time).getTime() > now
+    ) ||
+    null;
+  if (!next) return null;
+
+  return {
+    id: Number(next.id),
+    name: next.name || `GW${next.id}`,
+    deadline_time: next.deadline_time,
+    ms_until_deadline: new Date(next.deadline_time).getTime() - now,
+  };
+}
+
+export function formatDeadlineCountdown(msUntilDeadline: number): string {
+  if (!Number.isFinite(msUntilDeadline)) return "";
+  if (msUntilDeadline <= 0) return "Deadline passed";
+  const totalMinutes = Math.floor(msUntilDeadline / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}

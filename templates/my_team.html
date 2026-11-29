@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
   </head>
   <body>
+    {% include "_topbar.html" %}
     <main class="players-page team-page">
       <header class="players-header">
         <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
@@ -20,7 +21,7 @@
           <p class="page-intro">Import your current squad and inspect its live FPL outlook.</p>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center;">
-          <a class="back-link" href="{{ url_for('expert_hub') }}">🎯 Expert Hub</a>
+          <a class="back-link" href="{{ url_for('expert_hub') }}">Expert Hub</a>
           <a class="back-link" href="{{ url_for('press_room') }}">Live Press Room</a>
           <a class="back-link" href="{{ url_for('players') }}">All players</a>
         </div>
@@ -65,6 +66,31 @@
       {% endif %}
 
       {% if summary and analysis %}
+        {% if chip_report and chip_report.recommendations %}
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div>
+              <div class="eyebrow">CHIP PLANNER · GW{{ chip_report.gameweek }}</div>
+              <h2>Chips this gameweek</h2>
+              <p class="chip-intro">Gain is extra expected points against your current squad. Bench Boost and Triple Captain come from the squad decision engine; Wildcard and Free Hit compare your XI with the best XI and best affordable 15 in the game.</p>
+            </div>
+            <span class="chip-basis">XI {{ chip_report.current_xi_points|decimal(1) }} xPts · bench {{ chip_report.bench_points|decimal(1) }} · captain {{ chip_report.captain_points|decimal(1) }}</span>
+          </div>
+          <div class="chip-grid">
+            {% for chip in chip_report.recommendations %}
+            <article class="chip-card chip-status-{{ chip.status|lower }}">
+              <div class="chip-card-head">
+                <strong>{{ chip.label }}</strong>
+                <span class="chip-status">{{ chip.status_label }}</span>
+              </div>
+              <div class="chip-gain">{{ chip.gain_display }}</div>
+              <p class="chip-reason">{{ chip.reason }}</p>
+              {% if chip.used_display and chip.status != "USED" %}<p class="chip-meta">{{ chip.used_display }}</p>{% endif %}
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
         <section class="team-summary-card">
           <div class="section-heading">
             <div>

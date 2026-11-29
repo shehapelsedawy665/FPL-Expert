@@ -6,6 +6,12 @@ import { GoogleGenAI, Type } from "@google/genai";
  */
 export const AVAILABILITY_INTEL_VERSION = "availability-intel.v1";
 
+import {
+  loadAvailabilityState,
+  saveAvailabilityState,
+  clearStoredAvailabilityState,
+} from "./overrides_store";
+
 export type InjuryStatus =
   | "RULED_OUT"
   | "HIGH_DOUBT"
@@ -130,6 +136,15 @@ export interface NewsFeedItem {
 const globalAvailabilityOverrides = new Map<number, PlayerAvailabilityOverride>();
 const globalNewsFeed: NewsFeedItem[] = [];
 
+// Restore whatever survived the last restart.
+const restoredAvailability = loadAvailabilityState();
+if (restoredAvailability) {
+  for (const [playerId, override] of restoredAvailability.overrides) {
+    globalAvailabilityOverrides.set(Number(playerId), override as PlayerAvailabilityOverride);
+  }
+  globalNewsFeed.push(...(restoredAvailability.news as unknown as NewsFeedItem[]));
+}
+
 export function getGlobalAvailabilityOverrides(): Map<number, PlayerAvailabilityOverride> {
   return globalAvailabilityOverrides;
 }
@@ -179,6 +194,11 @@ export function registerAvailabilitySignals(
     registeredItems.push(newsItem);
   }
 
+  saveAvailabilityState(
+    globalAvailabilityOverrides as unknown as Map<number, Record<string, any>>,
+    globalNewsFeed as unknown as Array<Record<string, any>>
+  );
+
   return registeredItems;
 }
 
@@ -187,10 +207,18 @@ export { globalAvailabilityOverrides, globalNewsFeed };
 export function clearGlobalAvailabilityOverrides(): void {
   globalAvailabilityOverrides.clear();
   globalNewsFeed.length = 0;
+  clearStoredAvailabilityState();
 }
 
 export function clearGlobalAvailabilityOverrideForPlayer(playerId: number): boolean {
-  return globalAvailabilityOverrides.delete(playerId);
+  const deleted = globalAvailabilityOverrides.delete(playerId);
+  if (deleted) {
+    saveAvailabilityState(
+      globalAvailabilityOverrides as unknown as Map<number, Record<string, any>>,
+      globalNewsFeed as unknown as Array<Record<string, any>>
+    );
+  }
+  return deleted;
 }
 
 export interface OverriddenPlayerFields {

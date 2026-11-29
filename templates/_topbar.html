@@ -1,0 +1,15 @@
+<div class="topbar">
+  <a class="topbar-brand" href="{{ url_for('home') }}">FPL Expert</a>
+  <nav class="topbar-nav" aria-label="Sections">
+    <a href="{{ url_for('players') }}">Players</a>
+    <a href="{{ url_for('my_team') }}{% if team_id %}?team_id={{ team_id }}{% endif %}">My Team</a>
+    <a href="{{ url_for('press_room') }}">Press Room</a>
+    <a href="{{ url_for('expert_hub') }}">Expert Hub</a>
+  </nav>
+  {% if next_event %}
+    <div class="topbar-deadline" data-deadline="{{ next_event.deadline_time }}">
+      <span class="topbar-gw">{{ next_event.name }}</span>
+      <span class="topbar-countdown" data-deadline-label>Deadline in {{ deadline_label }}</span>
+    </div>
+  {% endif %}
+</div>
