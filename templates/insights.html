@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Insights · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">INSIGHTS</div>
+          <h1>Fixtures, prices, chips</h1>
+          <p class="page-intro">
+            {% if start_gameweek %}
+              From gameweek {{ start_gameweek }}, {{ gameweeks_remaining }} gameweeks left in the season.
+            {% endif %}
+          </p>
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="status-panel error-panel" role="alert"><strong>Insights unavailable</strong><p>{{ error }}</p></section>
+      {% endif %}
+
+      <section class="chip-panel">
+        <div class="section-heading">
+          <div><div class="eyebrow">FIXTURE TICKER</div><h2>Softest runs first</h2></div>
+          <span class="chip-basis">next 6</span>
+        </div>
+        <p class="chip-intro">Average fixture difficulty over the next six gameweeks, easiest at the top. 2 is soft, 5 is brutal.</p>
+        <div class="league-rows">
+          <div class="ticker-row ticker-head"><span>Team</span><span>Avg difficulty</span><span>Soft games</span></div>
+          {% for row in ticker %}
+            <div class="ticker-row">
+              <span>{{ row.team }}</span>
+              <span>{{ row.averageDifficulty }}</span>
+              <span>{{ row.softGames }} of {{ row.fixtures|length }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="chip-panel">
+        <div class="section-heading">
+          <div><div class="eyebrow">PRICE WATCH</div><h2>Tonight's market</h2></div>
+        </div>
+        <div class="split-columns">
+          <div>
+            <h3 class="split-title">Likely to rise</h3>
+            <ul class="plain-list">
+              {% for player in prices.risers %}
+                <li>{{ player.name }} <span class="muted">£{{ player.cost }} · {% if player.target >= 100 %}should rise tonight{% else %}{{ player.target }}% of the way there{% endif %}</span></li>
+              {% else %}
+                <li class="muted">Nothing close to a rise right now.</li>
+              {% endfor %}
+            </ul>
+          </div>
+          <div>
+            <h3 class="split-title">Likely to fall</h3>
+            <ul class="plain-list">
+              {% for player in prices.fallers %}
+                <li>{{ player.name }} <span class="muted">£{{ player.cost }} · {% if player.target >= 100 %}should fall tonight{% else %}{{ player.target }}% of the way there{% endif %}</span></li>
+              {% else %}
+                <li class="muted">Nothing close to a fall right now.</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+        <p class="muted">FPL changes prices once a day, so this is a shortlist for tonight, not a live price.</p>
+      </section>
+
+      <section class="chip-panel">
+        <div class="section-heading">
+          <div><div class="eyebrow">CHIPS</div><h2>What you have left</h2></div>
+        </div>
+        {% if not team_id %}
+          <p class="chip-intro">Open My Team once with your FPL Team ID to see your chips.</p>
+        {% else %}
+          <ul class="plain-list">
+            {% for chip in chips %}
+              <li>
+                <strong>{{ chip.label }}</strong>:
+                {% if chip.available %}available{% else %}played in GW {{ chip.used_events|join(", ") }}{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+          <p class="muted">Chips come back at the season's halfway point. The chip planner on My Team says whether to play one this gameweek.</p>
+        {% endif %}
+      </section>
+
+      <p class="page-footer-note">
+        <a class="brand-link" href="{{ url_for('my_team') }}{% if team_id %}?team_id={{ team_id }}{% endif %}">My Team</a>
+      </p>
+    </main>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>

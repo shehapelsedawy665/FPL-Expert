@@ -93,6 +93,10 @@ import {
   type PlayerLookup,
 } from "./services/rival_service";
 import {
+  FIXTURE_TICKER_VERSION,
+  buildTicker,
+} from "./services/fixture_ticker";
+import {
   CATCHUP_SERVICE_VERSION,
   catchUpPlan,
   rankDifferentials,
@@ -2149,6 +2153,85 @@ app.get("/api/catchup", async (req: Request, res: Response) => {
     res.json({ version: CATCHUP_SERVICE_VERSION, ...view });
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Could not build a catch-up plan" });
+  }
+});
+
+// ============================================================================
+// INSIGHTS - fixture ticker, price watchlist, chip timeline
+// ============================================================================
+
+async function buildInsightsView(teamId: number | null) {
+  const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+  const startGameweek = nextUnfinishedGameweek(bootstrap.events);
+
+  const ticker = buildTicker(fixtures, (bootstrap as any).teams || [], startGameweek, 6).slice(0, 20);
+
+  const rawPlayers = (bootstrap.players && bootstrap.players.length > 0)
+    ? bootstrap.players
+    : ((bootstrap as any).elements || []);
+  const predictions = predictSquadPriceChanges(rawPlayers);
+  const movers = filterMarketMovers(predictions);
+  const priceName = new Map<number, string>();
+  for (const player of rawPlayers) priceName.set(Number(player.id), String(player.web_name || ""));
+  const name = (row: any) => priceName.get(Number(row.player_id)) || row.web_name || `Player ${row.player_id}`;
+  const prices = {
+    risers: movers.likely_risers
+      .sort((a, b) => b.price_target_percentage - a.price_target_percentage)
+      .slice(0, 6)
+      .map((row) => ({ name: name(row), cost: row.now_cost / 10, target: Math.round(row.price_target_percentage) })),
+    fallers: movers.likely_fallers
+      .sort((a, b) => a.price_target_percentage - b.price_target_percentage)
+      .slice(0, 6)
+      .map((row) => ({ name: name(row), cost: row.now_cost / 10, target: Math.round(row.price_target_percentage) })),
+  };
+
+  let chips: Array<Record<string, any>> = [];
+  if (teamId) {
+    const history = await fetchTeamHistory(teamId);
+    const currentGameweek = liveGameweek(bootstrap.events);
+    chips = deriveChipAvailability(history, currentGameweek).map((chip) => ({
+      ...chip,
+      gameweeks_left_in_half: chip.chip === "WILDCARD" || chip.chip === "FREE_HIT" ? null : null,
+    }));
+  }
+
+  const gameweeksRemaining = (bootstrap.events || []).filter(
+    (event: any) => Number(event.id) >= startGameweek
+  ).length;
+
+  return { start_gameweek: startGameweek, gameweeks_remaining: gameweeksRemaining, ticker, prices, chips };
+}
+
+app.get("/insights", async (req: Request, res: Response) => {
+  const teamIdStr =
+    typeof req.query.team_id === "string" && req.query.team_id.trim()
+      ? req.query.team_id.trim()
+      : String(res.locals.team_id || "");
+  const teamId = parseTeamId(teamIdStr);
+  try {
+    const view = await buildInsightsView(teamId || null);
+    res.render("insights.html", { team_id: teamIdStr, error: null, ...view, request: buildRequestContext(req) });
+  } catch (error: any) {
+    res.render("insights.html", {
+      team_id: teamIdStr,
+      error: error?.message || "Could not load the insights right now.",
+      start_gameweek: null,
+      gameweeks_remaining: 0,
+      ticker: [],
+      prices: { risers: [], fallers: [] },
+      chips: [],
+      request: buildRequestContext(req),
+    });
+  }
+});
+
+app.get("/api/insights", async (req: Request, res: Response) => {
+  const teamId = parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  try {
+    const view = await buildInsightsView(teamId || null);
+    res.json({ version: FIXTURE_TICKER_VERSION, ...view });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Could not load the insights" });
   }
 });
 

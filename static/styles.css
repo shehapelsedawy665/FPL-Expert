@@ -2054,3 +2054,28 @@ p {
     gap: 1rem;
   }
 }
+
+/* Insights ticker */
+.ticker-row {
+  display: grid;
+  grid-template-columns: 5rem 1fr 5rem;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  font-variant-numeric: tabular-nums;
+}
+
+.ticker-row:last-child {
+  border-bottom: none;
+}
+
+.ticker-head {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.08);
+}

@@ -1,6 +1,7 @@
 services:
   - type: web
     name: fpl-expert
+    branch: feat/fpl-expert-final
     runtime: docker
     plan: free
     healthCheckPath: /api/health
