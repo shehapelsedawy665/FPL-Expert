@@ -528,6 +528,9 @@ async function main() {
       ["--wc-from", "wildcardEarliestGw"],
       ["--fh", "freeHitThreshold"],
       ["--chip-from", "chipEarliestGw"],
+      ["--max-ft", "maxFreeTransfers"],
+      ["--hit", "hitThreshold"],
+      ["--transfers", "maxTransfersPerGw"],
     ] as Array<[string, keyof Strategy]>) {
       const value = argValue(flag);
       if (value !== null) (rules as any)[key] = value;
@@ -572,6 +575,8 @@ async function main() {
         firstSix: Math.round(mean(runs.map((run) => run.trainPoints)) * 10) / 10,
         rest: Math.round(mean(runs.map((run) => run.holdoutPoints)) * 10) / 10,
         chips: runs[0].chipsUsed.map((chip) => `${chip.chip}@${chip.gw}`),
+        transfers: Math.round(mean(runs.map((run) => run.transfers.length)) * 10) / 10,
+        hits: Math.round(mean(runs.map((run) => run.transfers.filter((transfer) => transfer.hit).length)) * 10) / 10,
         oracle: Math.round(mean(runs.map((run) => run.oracleTotal))),
         openingSpend: Math.round(runs[0].initialSquad.reduce((sum, name) => {
           const match = /\(([\d.]+)m\)$/.exec(name);

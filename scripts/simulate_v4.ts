@@ -90,6 +90,8 @@ export interface Strategy {
   freeHitThreshold?: number | null;
   hitThreshold?: number | null;
   maxFreeTransfers?: number;
+  /** Transfers considered per gameweek. FPL allows more than one; the default keeps one. */
+  maxTransfersPerGw?: number;
   premiumMinPrice?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
@@ -814,7 +816,7 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       }
     }
 
-    {
+    for (let step = 0; step < Math.max(1, strategy.maxTransfersPerGw ?? 1); step += 1) {
       const currentValue = bestXi(squad, expected, positionOf).value;
       const budget = squad.reduce((sum, id) => sum + priceOf(id), 0) + bank;
       let best: { sell: number; buy: number; gain: number } | null = null;
@@ -837,19 +839,20 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
           : strategy.hitThreshold !== null &&
             strategy.hitThreshold !== undefined &&
             best.gain > strategy.hitThreshold;
-        if (worthIt) {
-          if (free) freeTransfers -= 1;
-          else gwPoints -= 4;
-          bank += priceOf(best.sell) - priceOf(best.buy);
-          squad = squad.map((id) => (id === best!.sell ? best!.buy : id));
-          transfers.push({
-            gw,
-            out: dataset.players.get(best.sell)?.name,
-            in: dataset.players.get(best.buy)?.name,
-            gain: round(best.gain),
-            hit: !free,
-          });
-        }
+        if (!worthIt) break;
+        if (free) freeTransfers -= 1;
+        else gwPoints -= 4;
+        bank += priceOf(best.sell) - priceOf(best.buy);
+        squad = squad.map((id) => (id === best!.sell ? best!.buy : id));
+        transfers.push({
+          gw,
+          out: dataset.players.get(best.sell)?.name,
+          in: dataset.players.get(best.buy)?.name,
+          gain: round(best.gain),
+          hit: !free,
+        });
+      } else {
+        break;
       }
     }
 
