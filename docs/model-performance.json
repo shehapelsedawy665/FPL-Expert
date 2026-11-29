@@ -1,0 +1,578 @@
+{
+  "generated_at": "2026-11-29T10:05:41.805Z",
+  "target_gameweeks": "6-11",
+  "player_gameweek_rows": 1290,
+  "models": [
+    "prior_season_ridge",
+    "in_season_shrinkage",
+    "baseline_previous_gw",
+    "baseline_season_average",
+    "baseline_last3",
+    "baseline_last5",
+    "baseline_xgi_only"
+  ],
+  "overall": {
+    "prior_season_ridge": {
+      "mae": 2.145,
+      "rmse": 2.961,
+      "bias": -0.471,
+      "rankCorrelation": 0.321
+    },
+    "in_season_shrinkage": {
+      "mae": 2.314,
+      "rmse": 2.999,
+      "bias": 0.119,
+      "rankCorrelation": 0.27
+    },
+    "baseline_previous_gw": {
+      "mae": 2.803,
+      "rmse": 3.988,
+      "bias": 0.299,
+      "rankCorrelation": 0.267
+    },
+    "baseline_season_average": {
+      "mae": 2.482,
+      "rmse": 3.167,
+      "bias": 0.403,
+      "rankCorrelation": 0.197
+    },
+    "baseline_last3": {
+      "mae": 2.561,
+      "rmse": 3.35,
+      "bias": 0.464,
+      "rankCorrelation": 0.225
+    },
+    "baseline_last5": {
+      "mae": 2.494,
+      "rmse": 3.179,
+      "bias": 0.463,
+      "rankCorrelation": 0.212
+    },
+    "baseline_xgi_only": {
+      "mae": 2.887,
+      "rmse": 4.132,
+      "bias": -2.793,
+      "rankCorrelation": 0.105
+    }
+  },
+  "top_and_captain": {
+    "prior_season_ridge": {
+      "topFifteenMean": 4.81,
+      "captainMean": 5.5
+    },
+    "in_season_shrinkage": {
+      "topFifteenMean": 4.02,
+      "captainMean": 4.17
+    },
+    "baseline_previous_gw": {
+      "topFifteenMean": 3.51,
+      "captainMean": 4.17
+    },
+    "baseline_season_average": {
+      "topFifteenMean": 4.08,
+      "captainMean": 3.67
+    },
+    "baseline_last3": {
+      "topFifteenMean": 4.23,
+      "captainMean": 3.83
+    },
+    "baseline_last5": {
+      "topFifteenMean": 4.34,
+      "captainMean": 4.33
+    },
+    "baseline_xgi_only": {
+      "topFifteenMean": 3.91,
+      "captainMean": 7.83
+    }
+  },
+  "by_position": {
+    "GK": {
+      "prior_season_ridge": {
+        "mae": 2.104,
+        "rmse": 2.974,
+        "bias": -0.932,
+        "rankCorrelation": 0.186
+      },
+      "in_season_shrinkage": {
+        "mae": 2.18,
+        "rmse": 2.784,
+        "bias": -0.202,
+        "rankCorrelation": 0.308
+      },
+      "baseline_previous_gw": {
+        "mae": 2.883,
+        "rmse": 3.873,
+        "bias": 0.1,
+        "rankCorrelation": 0.182
+      },
+      "baseline_season_average": {
+        "mae": 2.336,
+        "rmse": 2.897,
+        "bias": 0.101,
+        "rankCorrelation": 0.276
+      },
+      "baseline_last3": {
+        "mae": 2.497,
+        "rmse": 3.116,
+        "bias": 0.286,
+        "rankCorrelation": 0.19
+      },
+      "baseline_last5": {
+        "mae": 2.393,
+        "rmse": 2.948,
+        "bias": 0.197,
+        "rankCorrelation": 0.26
+      },
+      "baseline_xgi_only": {
+        "mae": 3.339,
+        "rmse": 4.433,
+        "bias": -3.339,
+        "rankCorrelation": 0.262
+      }
+    },
+    "DEF": {
+      "prior_season_ridge": {
+        "mae": 2.218,
+        "rmse": 3.03,
+        "bias": -0.79,
+        "rankCorrelation": 0.342
+      },
+      "in_season_shrinkage": {
+        "mae": 2.351,
+        "rmse": 3.006,
+        "bias": 0.061,
+        "rankCorrelation": 0.297
+      },
+      "baseline_previous_gw": {
+        "mae": 2.911,
+        "rmse": 3.922,
+        "bias": 0.385,
+        "rankCorrelation": 0.268
+      },
+      "baseline_season_average": {
+        "mae": 2.539,
+        "rmse": 3.187,
+        "bias": 0.483,
+        "rankCorrelation": 0.237
+      },
+      "baseline_last3": {
+        "mae": 2.634,
+        "rmse": 3.375,
+        "bias": 0.559,
+        "rankCorrelation": 0.247
+      },
+      "baseline_last5": {
+        "mae": 2.551,
+        "rmse": 3.196,
+        "bias": 0.526,
+        "rankCorrelation": 0.24
+      },
+      "baseline_xgi_only": {
+        "mae": 2.864,
+        "rmse": 4.127,
+        "bias": -2.739,
+        "rankCorrelation": 0.095
+      }
+    },
+    "MID": {
+      "prior_season_ridge": {
+        "mae": 1.965,
+        "rmse": 2.714,
+        "bias": -0.106,
+        "rankCorrelation": 0.328
+      },
+      "in_season_shrinkage": {
+        "mae": 2.193,
+        "rmse": 2.858,
+        "bias": 0.304,
+        "rankCorrelation": 0.209
+      },
+      "baseline_previous_gw": {
+        "mae": 2.594,
+        "rmse": 3.809,
+        "bias": 0.294,
+        "rankCorrelation": 0.276
+      },
+      "baseline_season_average": {
+        "mae": 2.357,
+        "rmse": 3.04,
+        "bias": 0.505,
+        "rankCorrelation": 0.115
+      },
+      "baseline_last3": {
+        "mae": 2.413,
+        "rmse": 3.224,
+        "bias": 0.463,
+        "rankCorrelation": 0.196
+      },
+      "baseline_last5": {
+        "mae": 2.373,
+        "rmse": 3.07,
+        "bias": 0.54,
+        "rankCorrelation": 0.147
+      },
+      "baseline_xgi_only": {
+        "mae": 2.675,
+        "rmse": 3.831,
+        "bias": -2.592,
+        "rankCorrelation": 0.19
+      }
+    },
+    "FWD": {
+      "prior_season_ridge": {
+        "mae": 2.713,
+        "rmse": 3.656,
+        "bias": -0.387,
+        "rankCorrelation": 0.306
+      },
+      "in_season_shrinkage": {
+        "mae": 2.853,
+        "rmse": 3.715,
+        "bias": -0.169,
+        "rankCorrelation": 0.273
+      },
+      "baseline_previous_gw": {
+        "mae": 3.238,
+        "rmse": 5.025,
+        "bias": 0.172,
+        "rankCorrelation": 0.307
+      },
+      "baseline_season_average": {
+        "mae": 2.962,
+        "rmse": 3.838,
+        "bias": -0.093,
+        "rankCorrelation": 0.207
+      },
+      "baseline_last3": {
+        "mae": 3.003,
+        "rmse": 3.977,
+        "bias": 0.254,
+        "rankCorrelation": 0.261
+      },
+      "baseline_last5": {
+        "mae": 2.91,
+        "rmse": 3.766,
+        "bias": 0.118,
+        "rankCorrelation": 0.279
+      },
+      "baseline_xgi_only": {
+        "mae": 3.496,
+        "rmse": 5.054,
+        "bias": -3.383,
+        "rankCorrelation": 0.21
+      }
+    }
+  },
+  "by_price": {
+    "5.0-7.4m": {
+      "prior_season_ridge": {
+        "mae": 2.171,
+        "rmse": 3.045,
+        "bias": -0.495,
+        "rankCorrelation": 0.306
+      },
+      "in_season_shrinkage": {
+        "mae": 2.349,
+        "rmse": 3.086,
+        "bias": 0.112,
+        "rankCorrelation": 0.254
+      },
+      "baseline_previous_gw": {
+        "mae": 2.902,
+        "rmse": 4.146,
+        "bias": 0.278,
+        "rankCorrelation": 0.26
+      },
+      "baseline_season_average": {
+        "mae": 2.515,
+        "rmse": 3.255,
+        "bias": 0.391,
+        "rankCorrelation": 0.176
+      },
+      "baseline_last3": {
+        "mae": 2.614,
+        "rmse": 3.447,
+        "bias": 0.454,
+        "rankCorrelation": 0.217
+      },
+      "baseline_last5": {
+        "mae": 2.519,
+        "rmse": 3.255,
+        "bias": 0.452,
+        "rankCorrelation": 0.215
+      },
+      "baseline_xgi_only": {
+        "mae": 2.98,
+        "rmse": 4.264,
+        "bias": -2.898,
+        "rankCorrelation": 0.128
+      }
+    },
+    "7.5-9.9m": {
+      "prior_season_ridge": {
+        "mae": 3.12,
+        "rmse": 3.83,
+        "bias": -0.072,
+        "rankCorrelation": 0.039
+      },
+      "in_season_shrinkage": {
+        "mae": 3.463,
+        "rmse": 3.996,
+        "bias": 0.589,
+        "rankCorrelation": -0.091
+      },
+      "baseline_previous_gw": {
+        "mae": 3.782,
+        "rmse": 5.178,
+        "bias": 0.333,
+        "rankCorrelation": 0.094
+      },
+      "baseline_season_average": {
+        "mae": 3.625,
+        "rmse": 4.162,
+        "bias": 0.911,
+        "rankCorrelation": -0.142
+      },
+      "baseline_last3": {
+        "mae": 3.533,
+        "rmse": 4.311,
+        "bias": 0.467,
+        "rankCorrelation": -0.039
+      },
+      "baseline_last5": {
+        "mae": 3.442,
+        "rmse": 4.015,
+        "bias": 0.754,
+        "rankCorrelation": 0.015
+      },
+      "baseline_xgi_only": {
+        "mae": 3.797,
+        "rmse": 5.246,
+        "bias": -3.592,
+        "rankCorrelation": -0.058
+      }
+    },
+    "4.0-4.9m": {
+      "prior_season_ridge": {
+        "mae": 1.882,
+        "rmse": 2.573,
+        "bias": -0.567,
+        "rankCorrelation": 0.343
+      },
+      "in_season_shrinkage": {
+        "mae": 2.003,
+        "rmse": 2.567,
+        "bias": -0.008,
+        "rankCorrelation": 0.294
+      },
+      "baseline_previous_gw": {
+        "mae": 2.455,
+        "rmse": 3.424,
+        "bias": 0.325,
+        "rankCorrelation": 0.28
+      },
+      "baseline_season_average": {
+        "mae": 2.173,
+        "rmse": 2.74,
+        "bias": 0.279,
+        "rankCorrelation": 0.206
+      },
+      "baseline_last3": {
+        "mae": 2.28,
+        "rmse": 2.939,
+        "bias": 0.477,
+        "rankCorrelation": 0.236
+      },
+      "baseline_last5": {
+        "mae": 2.244,
+        "rmse": 2.822,
+        "bias": 0.403,
+        "rankCorrelation": 0.19
+      },
+      "baseline_xgi_only": {
+        "mae": 2.555,
+        "rmse": 3.62,
+        "bias": -2.462,
+        "rankCorrelation": -0.051
+      }
+    },
+    "10.0m+": {
+      "prior_season_ridge": {
+        "mae": 3.748,
+        "rmse": 4.278,
+        "bias": 1.799,
+        "rankCorrelation": 0.252
+      },
+      "in_season_shrinkage": {
+        "mae": 3.95,
+        "rmse": 4.412,
+        "bias": 2.05,
+        "rankCorrelation": 0.182
+      },
+      "baseline_previous_gw": {
+        "mae": 3.167,
+        "rmse": 4.509,
+        "bias": 0.333,
+        "rankCorrelation": 0.615
+      },
+      "baseline_season_average": {
+        "mae": 4.115,
+        "rmse": 4.515,
+        "bias": 2.179,
+        "rankCorrelation": 0.154
+      },
+      "baseline_last3": {
+        "mae": 3.194,
+        "rmse": 4.235,
+        "bias": 0.472,
+        "rankCorrelation": 0.287
+      },
+      "baseline_last5": {
+        "mae": 3.717,
+        "rmse": 4.471,
+        "bias": 1.383,
+        "rankCorrelation": 0.364
+      },
+      "baseline_xgi_only": {
+        "mae": 3.487,
+        "rmse": 5.214,
+        "bias": -3.443,
+        "rankCorrelation": 0.266
+      }
+    }
+  },
+  "by_reliability": {
+    "reliable": {
+      "prior_season_ridge": {
+        "mae": 2.305,
+        "rmse": 3.16,
+        "bias": -0.621,
+        "rankCorrelation": 0.245
+      },
+      "in_season_shrinkage": {
+        "mae": 2.471,
+        "rmse": 3.183,
+        "bias": 0.028,
+        "rankCorrelation": 0.188
+      },
+      "baseline_previous_gw": {
+        "mae": 3.022,
+        "rmse": 4.201,
+        "bias": 0.297,
+        "rankCorrelation": 0.196
+      },
+      "baseline_season_average": {
+        "mae": 2.625,
+        "rmse": 3.333,
+        "bias": 0.323,
+        "rankCorrelation": 0.134
+      },
+      "baseline_last3": {
+        "mae": 2.736,
+        "rmse": 3.53,
+        "bias": 0.443,
+        "rankCorrelation": 0.154
+      },
+      "baseline_last5": {
+        "mae": 2.656,
+        "rmse": 3.363,
+        "bias": 0.428,
+        "rankCorrelation": 0.138
+      },
+      "baseline_xgi_only": {
+        "mae": 3.204,
+        "rmse": 4.45,
+        "bias": -3.115,
+        "rankCorrelation": 0.087
+      }
+    },
+    "uncertain": {
+      "prior_season_ridge": {
+        "mae": 1.654,
+        "rmse": 2.243,
+        "bias": -0.007,
+        "rankCorrelation": 0.366
+      },
+      "in_season_shrinkage": {
+        "mae": 1.841,
+        "rmse": 2.349,
+        "bias": 0.41,
+        "rankCorrelation": 0.301
+      },
+      "baseline_previous_gw": {
+        "mae": 2.135,
+        "rmse": 3.256,
+        "bias": 0.322,
+        "rankCorrelation": 0.387
+      },
+      "baseline_season_average": {
+        "mae": 2.051,
+        "rmse": 2.601,
+        "bias": 0.664,
+        "rankCorrelation": 0.173
+      },
+      "baseline_last3": {
+        "mae": 2.027,
+        "rmse": 2.729,
+        "bias": 0.55,
+        "rankCorrelation": 0.279
+      },
+      "baseline_last5": {
+        "mae": 1.998,
+        "rmse": 2.536,
+        "bias": 0.595,
+        "rankCorrelation": 0.203
+      },
+      "baseline_xgi_only": {
+        "mae": 1.9,
+        "rmse": 2.939,
+        "bias": -1.792,
+        "rankCorrelation": 0.096
+      }
+    },
+    "insufficient": {
+      "prior_season_ridge": {
+        "mae": 1.437,
+        "rmse": 1.612,
+        "bias": -0.137,
+        "rankCorrelation": -0.8
+      },
+      "in_season_shrinkage": {
+        "mae": 1.038,
+        "rmse": 1.179,
+        "bias": -0.288,
+        "rankCorrelation": 0.8
+      },
+      "baseline_previous_gw": {
+        "mae": 1.5,
+        "rmse": 1.871,
+        "bias": -1,
+        "rankCorrelation": 0
+      },
+      "baseline_season_average": {
+        "mae": 0.976,
+        "rmse": 1.142,
+        "bias": -0.643,
+        "rankCorrelation": 0.8
+      },
+      "baseline_last3": {
+        "mae": 1.583,
+        "rmse": 1.922,
+        "bias": -1.25,
+        "rankCorrelation": 0.2
+      },
+      "baseline_last5": {
+        "mae": 1.567,
+        "rmse": 1.798,
+        "bias": -1.167,
+        "rankCorrelation": 0.4
+      },
+      "baseline_xgi_only": {
+        "mae": 2.231,
+        "rmse": 2.617,
+        "bias": -2.145,
+        "rankCorrelation": -0.4
+      }
+    }
+  }
+}

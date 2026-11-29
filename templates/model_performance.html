@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ dir }}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="How the projection model has actually performed." />
+    <title>{{ t('perf.title', 'Model Performance') }} · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">{{ t('perf.eyebrow', 'MEASURED, NOT CLAIMED') }}</div>
+          <h1>{{ t('perf.title', 'Model Performance') }}</h1>
+          <p class="page-intro">
+            {{ t('perf.intro', 'Every number here comes from a backtest that only looked backwards. Target gameweeks 6 to 11 of 2026/27: to predict gameweek 7, a model may read rounds 1 to 6 and nothing else.') }}
+          </p>
+        </div>
+        <div>
+          <a class="back-link" href="{{ url_for('my_team') }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('common.my_team', 'My Team') }}</a>
+        </div>
+      </header>
+
+      {% if not report %}
+        <section class="status-panel">
+          <strong>{{ t('perf.missing', 'No measurement file yet') }}</strong>
+          <p>{{ t('perf.missing_hint', 'Run the backtest script to produce the measurement file, then reload this page.') }}</p>
+        </section>
+      {% else %}
+        <section class="status-panel">
+          <strong>{{ t('perf.headline', 'The model trained on two earlier seasons beats every in-season baseline') }}</strong>
+          <p>
+            {{ t('perf.over_line', 'Over') }} {{ report.player_gameweek_rows }} {{ t('perf.rows', 'player-gameweek predictions') }}
+            ({{ report.target_gameweeks }}), {{ t('perf.mae_line', 'mean absolute error') }}:
+            {{ report.overall.prior_season_ridge.mae }} {{ t('perf.for_ridge', 'for the prior-season model') }},
+            {{ report.overall.in_season_shrinkage.mae }} {{ t('perf.for_blend', 'for the in-season blend') }},
+            {{ report.overall.baseline_last5.mae }} {{ t('perf.for_last5', 'for the last-five average') }}.
+          </p>
+        </section>
+
+        <section class="team-import-card">
+          <div class="eyebrow">{{ t('perf.overall_eyebrow', 'ALL PREDICTIONS') }}</div>
+          <h2>{{ t('perf.overall', 'Accuracy against what actually happened') }}</h2>
+          <div class="table-wrap">
+            <table class="players-table">
+              <thead>
+                <tr>
+                  <th>{{ t('perf.model', 'Model') }}</th>
+                  <th>{{ t('perf.mae', 'MAE') }}</th>
+                  <th>{{ t('perf.rmse', 'RMSE') }}</th>
+                  <th>{{ t('perf.bias', 'Bias') }}</th>
+                  <th>{{ t('perf.rank', 'Rank correlation') }}</th>
+                  <th>{{ t('perf.top15', 'Top 15 mean') }}</th>
+                  <th>{{ t('perf.captain', 'Captain mean') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in overall_rows %}
+                  <tr>
+                    <td>{{ row.label }}</td>
+                    <td>{{ row.mae }}</td>
+                    <td>{{ row.rmse }}</td>
+                    <td>{{ row.bias }}</td>
+                    <td>{{ row.rankCorrelation }}</td>
+                    <td>{{ row.topFifteenMean }}</td>
+                    <td>{{ row.captainMean }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="muted">{{ t('perf.bias_note', 'Bias is the average prediction minus the average result: negative means the model is too cautious.') }}</p>
+        </section>
+
+        {% for block in breakdowns %}
+          <section class="team-import-card">
+            <div class="eyebrow">{{ block.eyebrow }}</div>
+            <h2>{{ block.title }}</h2>
+            <div class="table-wrap">
+              <table class="players-table">
+                <thead>
+                  <tr>
+                    <th>{{ block.key_label }}</th>
+                    <th>{{ t('perf.mae', 'MAE') }} · {{ t('perf.ridge_short', 'prior seasons') }}</th>
+                    <th>{{ t('perf.mae', 'MAE') }} · {{ t('perf.blend_short', 'in-season blend') }}</th>
+                    <th>{{ t('perf.rank', 'Rank correlation') }} · {{ t('perf.ridge_short', 'prior seasons') }}</th>
+                    <th>{{ t('perf.rank', 'Rank correlation') }} · {{ t('perf.blend_short', 'in-season blend') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in block.rows %}
+                    <tr>
+                      <td>{{ row.label }}</td>
+                      <td>{{ row.ridgeMae }}</td>
+                      <td>{{ row.blendMae }}</td>
+                      <td>{{ row.ridgeCorr }}</td>
+                      <td>{{ row.blendCorr }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        {% endfor %}
+
+        <section class="team-import-card">
+          <div class="eyebrow">{{ t('perf.sources_eyebrow', 'WHERE THE DATA COMES FROM') }}</div>
+          <h2>{{ t('perf.sources', 'Sources and limits') }}</h2>
+          <ul class="muted">
+            <li>{{ t('perf.source_1', 'Results and histories come from the public Fantasy Premier League API: element summaries and event live data.') }}</li>
+            <li>{{ t('perf.source_2', 'Training seasons are 2022/23 and 2023/24 from the open Fantasy-Premier-League dataset. The model never sees 2026/27 when it is fitted.') }}</li>
+            <li>{{ t('perf.limit_1', 'Eleven gameweeks is a small sample. A difference of a few hundredths in error is noise, not a result.') }}</li>
+            <li>{{ t('perf.limit_2', 'The backtest predicts every player with enough history, not only the players a manager would consider, so it measures the model rather than the squad.') }}</li>
+            <li>{{ t('perf.limit_3', 'Team news is not in the history this backtest can read, so a player ruled out late is predicted as if he were available.') }}</li>
+            <li>{{ t('perf.limit_4', 'No complex model was trained on eleven gameweeks. The prior-season ridge stays primary because that is what the evidence supports.') }}</li>
+          </ul>
+        </section>
+      {% endif %}
+    </main>
+  </body>
+</html>

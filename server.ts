@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import fs from "node:fs";
 import path from "path";
 import nunjucks from "nunjucks";
 import cors from "cors";
@@ -475,6 +476,9 @@ env.addGlobal("url_for", (endpoint: string, kwargs?: Record<string, any>) => {
   }
   if (endpoint === "press_room") {
     return "/press-room";
+  }
+  if (endpoint === "model_performance") {
+    return "/model-performance";
   }
   if (endpoint === "expert_hub") {
     return "/expert-hub";
@@ -2389,6 +2393,79 @@ app.get("/api/insights", async (req: Request, res: Response) => {
     res.json({ version: FIXTURE_TICKER_VERSION, ...view });
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Could not load the insights" });
+  }
+});
+
+app.get("/model-performance", (req: Request, res: Response) => {
+  // The measurement file is written by scripts/inseason_backtest.ts. The page
+  // shows whatever is on disk, including nothing, rather than inventing numbers.
+  const reportPath = path.join(process.cwd(), "docs", "model-performance.json");
+  let report: any = null;
+  try {
+    report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  } catch {
+    report = null;
+  }
+
+  const labelFor: Record<string, string> = {
+    prior_season_ridge: "Prior-season ridge",
+    in_season_shrinkage: "In-season blend",
+    baseline_previous_gw: "Baseline: previous GW",
+    baseline_season_average: "Baseline: season average",
+    baseline_last3: "Baseline: last 3",
+    baseline_last5: "Baseline: last 5",
+    baseline_xgi_only: "Baseline: xGI only",
+  };
+
+  const overallRows = report
+    ? Object.entries(report.overall).map(([key, metrics]: [string, any]) => ({
+        label: labelFor[key] || key,
+        mae: metrics.mae,
+        rmse: metrics.rmse,
+        bias: metrics.bias,
+        rankCorrelation: metrics.rankCorrelation,
+        topFifteenMean: report.top_and_captain?.[key]?.topFifteenMean ?? "—",
+        captainMean: report.top_and_captain?.[key]?.captainMean ?? "—",
+      }))
+    : [];
+
+  const breakdown = (title: string, eyebrow: string, keyLabel: string, group: any) =>
+    report && group
+      ? {
+          title,
+          eyebrow,
+          key_label: keyLabel,
+          rows: Object.entries(group).map(([label, metrics]: [string, any]) => ({
+            label,
+            ridgeMae: metrics.prior_season_ridge?.mae ?? "—",
+            blendMae: metrics.in_season_shrinkage?.mae ?? "—",
+            ridgeCorr: metrics.prior_season_ridge?.rankCorrelation ?? "—",
+            blendCorr: metrics.in_season_shrinkage?.rankCorrelation ?? "—",
+          })),
+        }
+      : null;
+
+  const breakdowns = [
+    breakdown("By position", "POSITION", "Position", report?.by_position),
+    breakdown("By price bracket", "PRICE", "Price", report?.by_price),
+    breakdown("By minutes reliability", "RELIABILITY", "Class", report?.by_reliability),
+  ].filter(Boolean);
+
+  res.render("model_performance.html", {
+    team_id: String(res.locals.team_id || ""),
+    report,
+    overall_rows: overallRows,
+    breakdowns,
+    request: buildRequestContext(req),
+  });
+});
+
+app.get("/api/model-performance", (_req: Request, res: Response) => {
+  const reportPath = path.join(process.cwd(), "docs", "model-performance.json");
+  try {
+    res.json(JSON.parse(fs.readFileSync(reportPath, "utf8")));
+  } catch (error: any) {
+    res.status(404).json({ error: "No measurement file yet" });
   }
 });
 

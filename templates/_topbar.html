@@ -8,6 +8,7 @@
     <a href="/live{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.live', 'Live') }}</a>
     <a href="/catchup{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.catchup', 'Catch-up') }}</a>
     <a href="/insights{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.insights', 'Insights') }}</a>
+    <a href="/model-performance{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.performance', 'Performance') }}</a>
     <a href="{{ url_for('expert_hub') }}">{{ t('nav.experts', 'Expert Hub') }}</a>
   </nav>
   <a class="topbar-lang" href="{{ lang_switch_url }}">{{ lang_switch_label }}</a>
