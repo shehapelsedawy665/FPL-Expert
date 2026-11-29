@@ -2451,13 +2451,29 @@ app.get("/model-performance", (req: Request, res: Response) => {
     breakdown("By minutes reliability", "RELIABILITY", "Class", report?.by_reliability),
   ].filter(Boolean);
 
+  let overUnder: any = null;
+  try {
+    overUnder = JSON.parse(fs.readFileSync(path.join(process.cwd(), "docs", "over-under.json"), "utf8"));
+  } catch {
+    overUnder = null;
+  }
+
   res.render("model_performance.html", {
     team_id: String(res.locals.team_id || ""),
     report,
     overall_rows: overallRows,
     breakdowns,
+    over_under: overUnder,
     request: buildRequestContext(req),
   });
+});
+
+app.get("/api/over-under", (_req: Request, res: Response) => {
+  try {
+    res.json(JSON.parse(fs.readFileSync(path.join(process.cwd(), "docs", "over-under.json"), "utf8")));
+  } catch {
+    res.status(404).json({ error: "No over/under study yet" });
+  }
 });
 
 app.get("/api/model-performance", (_req: Request, res: Response) => {

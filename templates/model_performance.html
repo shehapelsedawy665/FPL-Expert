@@ -106,6 +106,54 @@
           </section>
         {% endfor %}
 
+        {% if over_under %}
+          <section class="team-import-card">
+            <div class="eyebrow">{{ t('perf.over_eyebrow', 'OVER AND UNDER PERFORMERS') }}</div>
+            <h2>{{ t('perf.over_title', 'Who is beating or missing his projection') }}</h2>
+            <p class="muted">{{ t('perf.over_note', 'Difference between actual points and the projection made before each gameweek, shrunk by how much the player has played: a full season keeps most of the edge, two good games keep almost none. z is a rough screen, not a significance test.') }}</p>
+            <div class="table-wrap">
+              <table class="players-table">
+                <thead>
+                  <tr>
+                    <th>{{ t('rank.player', 'Player') }}</th>
+                    <th>{{ t('rank.team', 'Team') }}</th>
+                    <th>{{ t('perf.actual', 'Actual') }}</th>
+                    <th>{{ t('perf.expected', 'Projected') }}</th>
+                    <th>{{ t('perf.shrunk', 'Shrunk gap') }}</th>
+                    <th>z</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in over_under.overperformers_significant.slice(0, 8) %}
+                    <tr><td>{{ row.name }}</td><td>{{ row.team }}</td><td>{{ row.actual }}</td><td>{{ row.expected }}</td><td>{{ row.shrunk_difference }}</td><td>{{ row.z }}</td></tr>
+                  {% endfor %}
+                  {% for row in over_under.underperformers_significant.slice(0, 8) %}
+                    <tr><td>{{ row.name }}</td><td>{{ row.team }}</td><td>{{ row.actual }}</td><td>{{ row.expected }}</td><td>{{ row.shrunk_difference }}</td><td>{{ row.z }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <p class="muted">{{ t('perf.over_read', 'Read it carefully: the top of this table is full of defenders and keepers, which says the projection is cheap on them this season rather than that they are all improving.') }}</p>
+          </section>
+
+          <section class="team-import-card">
+            <div class="eyebrow">{{ t('perf.finish_eyebrow', 'FINISHING') }}</div>
+            <h2>{{ t('perf.finish_title', 'Goals against expected goals') }}</h2>
+            <div class="table-wrap">
+              <table class="players-table">
+                <thead>
+                  <tr><th>{{ t('rank.player', 'Player') }}</th><th>{{ t('rank.team', 'Team') }}</th><th>{{ t('perf.goals', 'Goals') }}</th><th>{{ t('perf.xg', 'xG') }}</th><th>{{ t('perf.diff', 'Difference') }}</th></tr>
+                </thead>
+                <tbody>
+                  {% for row in over_under.finishing %}
+                    <tr><td>{{ row.name }}</td><td>{{ row.team }}</td><td>{{ row.goals }}</td><td>{{ row.xg }}</td><td>{{ row.difference }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        {% endif %}
+
         <section class="team-import-card">
           <div class="eyebrow">{{ t('perf.sources_eyebrow', 'WHERE THE DATA COMES FROM') }}</div>
           <h2>{{ t('perf.sources', 'Sources and limits') }}</h2>
