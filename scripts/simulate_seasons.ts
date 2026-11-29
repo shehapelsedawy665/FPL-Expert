@@ -699,6 +699,7 @@ async function main() {
       wildcardGainThreshold: 12,
       wildcardEarliestGw: 4,
       freeHitThreshold: 4,
+      repairThreshold: null,
     };
     // Reactive chip thresholds can be overridden from the command line so a grid
     // can be swept without editing the file. Every one of them is a gain the
@@ -718,6 +719,7 @@ async function main() {
       ["--max-ft", "maxFreeTransfers"],
       ["--hit", "hitThreshold"],
       ["--transfers", "maxTransfersPerGw"],
+      ["--repair", "repairThreshold"],
     ] as Array<[string, keyof Strategy]>) {
       const value = argValue(flag);
       if (value !== null) (rules as any)[key] = value;

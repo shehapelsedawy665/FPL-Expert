@@ -93,6 +93,15 @@ export interface Strategy {
   /** Transfers considered per gameweek. FPL allows more than one; the default keeps one. */
   maxTransfersPerGw?: number;
   premiumMinPrice?: number | null;
+  /**
+   * Availability repair. The public history only records who actually played, so
+   * a player who took no minutes last gameweek is treated as unavailable until he
+   * plays again. When this many of the fifteen stopped playing, the squad is
+   * rebuilt with the wildcard if it is still there, and a stopped starter is sold
+   * for the best available replacement even when the projected gain is small.
+   * Null keeps the old behaviour, so earlier numbers stay reproducible.
+   */
+  repairThreshold?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
   horizon?: number;
@@ -825,6 +834,19 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
     // window opens there is nothing to react to, so every rule below is gated.
     const chipWindowOpen = gw >= (strategy.chipEarliestGw ?? 1);
 
+    // Who stopped playing: minutes in the most recent match, before this one.
+    // Only point-in-time information, and only what actually happened.
+    const lastGwLive = dataset.live.get(gw - 1) || new Map<number, { points: number; minutes: number }>();
+    // Only the men actually picked in the eleven matter: a bench player who did
+    // not play is not a hole in the team.
+    const pickedNow = gw > 1 ? bestXi(squad, expected, positionOf).xi : [];
+    const stopped =
+      gw > 1 && (strategy.repairThreshold ?? null) !== null
+        ? pickedNow.filter((id) => (lastGwLive.get(id)?.minutes ?? 0) === 0)
+        : [];
+    const needsRepair =
+      (strategy.repairThreshold ?? null) !== null && stopped.length >= (strategy.repairThreshold as number);
+
     if (!usedChips.has("wildcard") && chipThisGameweek === null) {
       const before = bestXi(squad, expected, positionOf).value;
       const fixed = strategy.wildcardGw === gw;
@@ -840,7 +862,9 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         rebuild = wildcardSquad(dataset, expected, positionOf, squad);
         gain = bestXi(rebuild, expected, positionOf).value - before;
       }
-      if (fixed || (rebuild && gain >= (strategy.wildcardGainThreshold as number))) {
+      // A squad that has stopped being picked is rebuilt even when the gain
+      // rule would not fire: the wildcard repairs a broken fifteen.
+      if (fixed || needsRepair || (rebuild && gain >= (strategy.wildcardGainThreshold as number))) {
         squad = rebuild ?? wildcardSquad(dataset, expected, positionOf, squad);
         bank = Math.max(0, BUDGET - squad.reduce((sum, id) => sum + priceOf(id), 0));
         usedChips.add("wildcard");
@@ -868,8 +892,11 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       }
       if (best) {
         const free = freeTransfers > 0;
+        // Selling a man who did not play last gameweek needs less persuasion than
+        // a normal upgrade: he is not currently a football player in this squad.
+        const stale = stopped.includes(best.sell);
         const worthIt = free
-          ? best.gain > 0.5
+          ? best.gain > (stale ? 0 : 0.5)
           : strategy.hitThreshold !== null &&
             strategy.hitThreshold !== undefined &&
             best.gain > strategy.hitThreshold;
@@ -1025,6 +1052,10 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       points: gwPoints,
       cumulative,
       captain: dataset.players.get(captain)?.name || String(captain),
+      captainId: captain,
+      xiIds: [...xi],
+      benchIds: squad.filter((id) => !xi.includes(id)),
+      xiPlayers: xi.map((id) => dataset.players.get(id)?.name || String(id)),
       captainPoints: actual(captain),
       xiPoints,
       benchPoints: benchPointsBase,

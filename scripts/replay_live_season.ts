@@ -209,6 +209,7 @@ async function main() {
     tripleCaptainThreshold: 9,
     benchBoostThreshold: 12,
     wildcardGainThreshold: 12,
+    repairThreshold: Number(process.env.FPL_REPAIR || 0) || null,
     wildcardEarliestGw: 4,
     freeHitThreshold: 4,
   } as Strategy;
@@ -229,6 +230,9 @@ async function main() {
         captainPoints: row.captainPoints,
         oracleXi: row.oracleXiPoints,
         oracleCaptain: row.oracleCaptainPoints,
+        xiIds: row.xiIds,
+        xiPlayers: row.xiPlayers,
+        benchIds: row.benchIds,
       })),
       chips: run.chipsUsed,
       transfers: run.transfers.length,

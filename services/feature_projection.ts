@@ -44,6 +44,12 @@ export const FEATURE_NAMES = [
   "bps90_5",
   "expectedConceded90_5",
   "netTransfers3",
+  // Availability, measured the only way the public history allows: what actually
+  // happened in his most recent match. A player who did not get on the pitch last
+  // gameweek is a different bet from one who played ninety, and without this the
+  // projection keeps trusting a man who has stopped being picked.
+  "minutesLast",
+  "blankLast",
 ] as const;
 
 export type FeatureName = (typeof FEATURE_NAMES)[number];
@@ -137,6 +143,8 @@ export function computeFeatureVector(inputs: FeatureInputs): FeatureVector | nul
   const ownershipChange3 =
     last3.length >= 2 ? numberOf(last3[last3.length - 1], "selected") - numberOf(last3[0], "selected") : 0;
   const prior = inputs.prior || null;
+  const lastMatch = before.length > 0 ? before[before.length - 1] : null;
+  const minutesLast = lastMatch ? numberOf(lastMatch, "minutes") : 0;
 
   return {
     minutes5,
@@ -169,6 +177,8 @@ export function computeFeatureVector(inputs: FeatureInputs): FeatureVector | nul
     bps90_5: last5.reduce((sum, row) => sum + numberOf(row, "bps"), 0) / nineties5,
     expectedConceded90_5:
       last5.reduce((sum, row) => sum + numberOf(row, "expected_goals_conceded"), 0) / nineties5,
+    minutesLast,
+    blankLast: lastMatch && minutesLast === 0 ? 1 : 0,
     netTransfers3:
       last3.length >= 2
         ? (numberOf(last3[last3.length - 1], "transfers_balance") - numberOf(last3[0], "transfers_balance")) / 1000
@@ -215,6 +225,8 @@ export const FEATURE_LABELS: Record<FeatureName, string> = {
   bps90_5: "bonus point system score per 90",
   expectedConceded90_5: "expected goals conceded per 90",
   netTransfers3: "recent transfer activity",
+  minutesLast: "minutes in his last match",
+  blankLast: "whether he played last gameweek",
 };
 
 /**
