@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -12,7 +12,7 @@
       <header class="players-header">
         <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
         <div>
-          <div class="eyebrow">RIVAL SCOUT</div>
+          <div class="eyebrow">{{ t('rival.eyebrow', 'RIVAL SCOUT') }}</div>
           <h1>{% if comparison %}{{ comparison.team_name }}{% else %}Team{% endif %}</h1>
           {% if comparison %}
             <p class="page-intro">
@@ -27,32 +27,32 @@
       </header>
 
       {% if error %}
-        <section class="status-panel error-panel" role="alert"><strong>Team unavailable</strong><p>{{ error }}</p></section>
+        <section class="status-panel error-panel" role="alert"><strong>{{ t('rival.unavailable', 'Team unavailable') }}</strong><p>{{ error }}</p></section>
       {% endif %}
 
       {% if comparison %}
         {% if not team_id %}
           <section class="chip-panel">
-            <p class="chip-intro">Open My Team once with your FPL Team ID to see the players you share and the ones only one of you owns.</p>
+            <p class="chip-intro">{{ t('rival.need_team', 'Open My Team once with your FPL Team ID to see the players you share and the ones only one of you owns.') }}</p>
           </section>
         {% endif %}
 
         {% if comparison.captain or comparison.chip %}
           <section class="chip-panel">
             <div class="section-heading">
-              <div><div class="eyebrow">THIS GAMEWEEK</div><h2>Their calls</h2></div>
+              <div><div class="eyebrow">{{ t('rival.this_gw', 'THIS GAMEWEEK') }}</div><h2>{{ t('rival.their_calls', 'Their calls') }}</h2></div>
             </div>
             <ul class="plain-list">
-              {% if comparison.captain %}<li><strong>Captain:</strong> {{ comparison.captain.name }} ({{ comparison.captain.team }}, {{ comparison.captain.points }} pts)</li>{% endif %}
-              {% if comparison.chip %}<li><strong>Chip played:</strong> {{ comparison.chip }}</li>{% endif %}
-              {% if comparison.gameweek_points is not null %}<li><strong>Gameweek points:</strong> {{ comparison.gameweek_points }}</li>{% endif %}
+              {% if comparison.captain %}<li><strong>{{ t('rival.captain', 'Captain') }}:</strong> {{ comparison.captain.name }} ({{ comparison.captain.team }}, {{ comparison.captain.points }} pts)</li>{% endif %}
+              {% if comparison.chip %}<li><strong>{{ t('rival.chip', 'Chip played') }}:</strong> {{ comparison.chip }}</li>{% endif %}
+              {% if comparison.gameweek_points is not null %}<li><strong>{{ t('rival.gw_points', 'Gameweek points') }}:</strong> {{ comparison.gameweek_points }}</li>{% endif %}
             </ul>
           </section>
         {% endif %}
 
         <section class="chip-panel">
           <div class="section-heading">
-            <div><div class="eyebrow">SQUAD</div><h2>Their 15</h2></div>
+            <div><div class="eyebrow">{{ t('rival.squad', 'SQUAD') }}</div><h2>{{ t('rival.their_15', 'Their 15') }}</h2></div>
             <span class="chip-basis">{{ comparison.squad|length }} players</span>
           </div>
           <div class="league-rows">
@@ -73,11 +73,11 @@
         {% if team_id %}
           <section class="chip-panel">
             <div class="section-heading">
-              <div><div class="eyebrow">DIFFERENTIALS</div><h2>Where you differ</h2></div>
+              <div><div class="eyebrow">{{ t('rival.differentials', 'DIFFERENTIALS') }}</div><h2>{{ t('rival.differentials', 'Where you differ') }}</h2></div>
             </div>
             <div class="split-columns">
               <div>
-                <h3 class="split-title">They own, you don't</h3>
+                <h3 class="split-title">{{ t('rival.they_own', 'They own, you don\'t') }}</h3>
                 {% if comparison.only_rival|length %}
                   <ul class="plain-list">
                     {% for player in comparison.only_rival %}
@@ -85,11 +85,11 @@
                     {% endfor %}
                   </ul>
                 {% else %}
-                  <p class="muted">Same 15 as you.</p>
+                  <p class="muted">{{ t('rival.same', 'Same 15 as you.') }}</p>
                 {% endif %}
               </div>
               <div>
-                <h3 class="split-title">You own, they don't</h3>
+                <h3 class="split-title">{{ t('rival.you_own', 'You own, they don\'t') }}</h3>
                 {% if comparison.only_me|length %}
                   <ul class="plain-list">
                     {% for player in comparison.only_me %}
@@ -107,11 +107,11 @@
         {% if comparison.transfers|length %}
           <section class="chip-panel">
             <div class="section-heading">
-              <div><div class="eyebrow">MOVES</div><h2>Their latest transfers</h2></div>
+              <div><div class="eyebrow">{{ t('rival.moves', 'MOVES') }}</div><h2>{{ t('rival.latest', 'Their latest transfers') }}</h2></div>
             </div>
             <ul class="plain-list">
               {% for transfer in comparison.transfers %}
-                <li>GW{{ transfer.event }}: <strong>{{ transfer.player_in }}</strong> in, {{ transfer.player_out }} out</li>
+                <li>GW{{ transfer.event }}: <strong>{{ transfer.player_in }}</strong> {{ t('rival.in', 'in') }}, {{ transfer.player_out }} {{ t('rival.out', 'out') }}</li>
               {% endfor %}
             </ul>
           </section>
@@ -119,7 +119,7 @@
       {% endif %}
 
       <p class="page-footer-note">
-        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Back to your leagues</a>
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('common.back_leagues', 'Back to your leagues') }}</a>
       </p>
     </main>
     <script src="{{ url_for('static', filename='app.js') }}"></script>

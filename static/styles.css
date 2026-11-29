@@ -2079,3 +2079,27 @@ p {
   color: #94a3b8;
   background: rgba(148, 163, 184, 0.08);
 }
+
+/* Language switch and right-to-left layout */
+.topbar-lang {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  padding: 0.05rem 0.6rem;
+  font-size: 0.8rem !important;
+}
+
+[dir="rtl"] body {
+  text-align: right;
+}
+
+[dir="rtl"] .league-row,
+[dir="rtl"] .ticker-row,
+[dir="rtl"] .topbar-nav,
+[dir="rtl"] .plain-list {
+  direction: rtl;
+}
+
+[dir="rtl"] .league-row span,
+[dir="rtl"] .ticker-row span {
+  text-align: right;
+}

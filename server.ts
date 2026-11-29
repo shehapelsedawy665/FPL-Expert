@@ -96,6 +96,7 @@ import {
   FIXTURE_TICKER_VERSION,
   buildTicker,
 } from "./services/fixture_ticker";
+import { isRtl, normalizeLang, translate } from "./services/i18n";
 import {
   CATCHUP_SERVICE_VERSION,
   catchUpPlan,
@@ -122,6 +123,45 @@ app.use(express.urlencoded({ extended: true }));
 // Configure static file serving
 const staticDir = path.join(process.cwd(), "static");
 app.use("/static", express.static(staticDir));
+
+// Language: ?lang=ar switches the UI to Arabic and is remembered in a cookie.
+const LANG_COOKIE = "fpl_lang";
+const LANG_COOKIE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 365;
+
+function readCookieValue(cookieHeader: string | undefined, name: string): string {
+  if (!cookieHeader) return "";
+  for (const part of cookieHeader.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return "";
+}
+
+function urlWithLang(originalUrl: string, lang: string): string {
+  const [pathname, search = ""] = originalUrl.split("?");
+  const params = new URLSearchParams(search);
+  params.set("lang", lang);
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+app.use((req: Request, res: Response, next) => {
+  const requested = typeof req.query.lang === "string" ? req.query.lang : "";
+  const lang = normalizeLang(requested || readCookieValue(req.headers.cookie, LANG_COOKIE));
+  if (requested) {
+    res.cookie(LANG_COOKIE, lang, {
+      maxAge: LANG_COOKIE_MAX_AGE_MS,
+      sameSite: "lax",
+      httpOnly: false,
+    });
+  }
+  res.locals.lang = lang;
+  res.locals.dir = isRtl(lang) ? "rtl" : "ltr";
+  res.locals.t = (key: string, fallback?: string) => translate(lang, key, fallback);
+  res.locals.lang_switch_url = urlWithLang(req.originalUrl || "/", lang === "ar" ? "en" : "ar");
+  res.locals.lang_switch_label = lang === "ar" ? "English" : "العربية";
+  next();
+});
 
 // Saved team id, deadline banner and chip helpers
 const TEAM_COOKIE = "fpl_team_id";

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -12,8 +12,8 @@
       <header class="players-header">
         <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
         <div>
-          <div class="eyebrow">CATCH-UP PLANNER</div>
-          <h1>Closing the gap</h1>
+          <div class="eyebrow">{{ t('catchup.eyebrow', 'CATCH-UP PLANNER') }}</div>
+          <h1>{{ t('catchup.title', 'Closing the gap') }}</h1>
           <p class="page-intro">
             {% if gameweeks_remaining %}
               {{ gameweeks_remaining }} gameweeks left. For each league: what the gap costs per week, and the low-owned players most likely to get those points.
@@ -25,12 +25,12 @@
       </header>
 
       {% if error %}
-        <section class="status-panel error-panel" role="alert"><strong>Planner unavailable</strong><p>{{ error }}</p></section>
+        <section class="status-panel error-panel" role="alert"><strong>{{ t('catchup.unavailable', 'Planner unavailable') }}</strong><p>{{ error }}</p></section>
       {% endif %}
 
       {% if not team_id %}
         <section class="chip-panel">
-          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+          <p class="chip-intro">{{ t('common.enter_team', 'Open My Team once with your FPL Team ID, then come back here.') }}</p>
         </section>
       {% endif %}
 
@@ -38,7 +38,7 @@
         <section class="chip-panel">
           <div class="section-heading">
             <div>
-              <div class="eyebrow">MINI-LEAGUE</div>
+              <div class="eyebrow">{{ t('live.minileague', 'MINI-LEAGUE') }}</div>
               <h2>{{ plan.name }}</h2>
             </div>
             <span class="chip-basis">{{ plan.plan.verdict }}</span>
@@ -53,9 +53,9 @@
           </p>
 
           {% if plan.gap > 0 %}
-            <h3 class="split-title">Differentials worth it, nobody above you owns them</h3>
+            <h3 class="split-title">{{ t('catchup.diffs', 'Differentials worth it, nobody above you owns them') }}</h3>
             <div class="league-rows">
-              <div class="league-row league-head"><span>Pos</span><span>Player</span><span>Team</span><span>Owned</span><span>xP</span><span>Fix</span></div>
+              <div class="league-row league-head"><span>Pos</span><span>{{ t('rival.squad', 'Player') }}</span><span>{{ t('leagues.team', 'Team') }}</span><span>{{ t('catchup.owned', 'Owned') }}</span><span>xP</span><span>Fix</span></div>
               {% for player in plan.differentials %}
                 <div class="league-row">
                   <span>{{ player.position }}</span>
@@ -67,13 +67,13 @@
                 </div>
               {% endfor %}
             </div>
-            <p class="muted">xP is our estimate for the rest of the season from points per game, form and fixtures. It is a shortlist to think about, not a promise.</p>
+            <p class="muted">{{ t('catchup.xp_note', 'xP is our estimate for the rest of the season from points per game, form and fixtures.') }}</p>
           {% endif %}
         </section>
       {% endfor %}
 
       <p class="page-footer-note">
-        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Your leagues</a>
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.leagues', 'Your leagues') }}</a>
       </p>
     </main>
     <script src="{{ url_for('static', filename='app.js') }}"></script>

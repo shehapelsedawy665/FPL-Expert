@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -12,23 +12,23 @@
       <header class="players-header">
         <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
         <div>
-          <div class="eyebrow">MINI-LEAGUES</div>
-          <h1>Your leagues</h1>
-          <p class="page-intro">Your rank in every mini-league, the gap to the top, and the teams right around you.</p>
+          <div class="eyebrow">{{ t('leagues.eyebrow', 'MINI-LEAGUES') }}</div>
+          <h1>{{ t('leagues.title', 'Your leagues') }}</h1>
+          <p class="page-intro">{{ t('leagues.intro', 'Your rank in every mini-league, the gap to the top, and the teams right around you.') }}</p>
         </div>
       </header>
 
       {% if error %}
-        <section class="status-panel error-panel" role="alert"><strong>Leagues unavailable</strong><p>{{ error }}</p></section>
+        <section class="status-panel error-panel" role="alert"><strong>{{ t('leagues.unavailable', 'Leagues unavailable') }}</strong><p>{{ error }}</p></section>
       {% endif %}
 
       {% if not team_id %}
         <section class="chip-panel">
-          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+          <p class="chip-intro">{{ t('common.enter_team', 'Open My Team once with your FPL Team ID, then come back here.') }}</p>
         </section>
       {% elif leagues|length == 0 and not error %}
         <section class="chip-panel">
-          <p class="chip-intro">No mini-leagues found for this team. Global leagues are skipped on purpose.</p>
+          <p class="chip-intro">{{ t('leagues.empty', 'No mini-leagues found for this team. Global leagues are skipped on purpose.') }}</p>
         </section>
       {% endif %}
 
@@ -36,21 +36,21 @@
         <section class="chip-panel">
           <div class="section-heading">
             <div>
-              <div class="eyebrow">MINI-LEAGUE</div>
+              <div class="eyebrow">{{ t('live.minileague', 'MINI-LEAGUE') }}</div>
               <h2>{{ league.name }}</h2>
             </div>
             <span class="chip-basis">
-              {% if league.rank %}#{{ league.rank }} of {{ league.rank_count }}{% else %}not in this league{% endif %}
+              {% if league.rank %}#{{ league.rank }} {{ t('leagues.rank_of', 'of') }} {{ league.rank_count }}{% else %}{{ t('leagues.not_in', 'not in this league') }}{% endif %}
             </span>
           </div>
           {% if league.rank %}
-            <p class="chip-intro">{{ league.total }} points, {{ league.gap_to_leader }} behind the leader ({{ league.leader_total }}). Tap a team name to scout them.</p>
+            <p class="chip-intro">{{ league.total }} {{ t('leagues.pts', 'points') }}, {{ league.gap_to_leader }} {{ t('catchup.behind', 'behind') }} ({{ league.leader_total }}). {{ t('leagues.tap', 'Tap a team name to scout them.') }}</p>
             <div class="league-rows">
-              <div class="league-row league-head"><span>#</span><span>Team</span><span>Manager</span><span>Pts</span><span>Gap</span><span>GW</span></div>
+              <div class="league-row league-head"><span>#</span><span>{{ t('leagues.team', 'Team') }}</span><span>{{ t('leagues.manager', 'Manager') }}</span><span>{{ t('leagues.pts', 'Pts') }}</span><span>{{ t('leagues.gap', 'Gap') }}</span><span>GW</span></div>
               {% for rival in league.ahead %}
                 <div class="league-row"><span>{{ rival.rank }}</span><span><a href="/rival/{{ rival.entry }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ rival.team_name }}</a></span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>+{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
               {% endfor %}
-              <div class="league-row league-you"><span>{{ league.rank }}</span><span><strong>You</strong></span><span>—</span><span>{{ league.total }}</span><span>—</span><span>—</span></div>
+              <div class="league-row league-you"><span>{{ league.rank }}</span><span><strong>{{ t('leagues.you', 'You') }}</strong></span><span>—</span><span>{{ league.total }}</span><span>—</span><span>—</span></div>
               {% for rival in league.behind %}
                 <div class="league-row"><span>{{ rival.rank }}</span><span><a href="/rival/{{ rival.entry }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ rival.team_name }}</a></span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
               {% endfor %}

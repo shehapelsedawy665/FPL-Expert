@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -12,22 +12,22 @@
       <header class="players-header">
         <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
         <div>
-          <div class="eyebrow">{% if is_live %}LIVE NOW{% else %}LAST GAMEWEEK{% endif %}</div>
-          <h1>Gameweek {{ gameweek }}</h1>
+          <div class="eyebrow">{% if is_live %}{{ t('live.eyebrow_live', 'LIVE NOW') }}{% else %}{{ t('live.eyebrow_last', 'LAST GAMEWEEK') }}{% endif %}</div>
+          <h1>{{ t('live.title', 'Gameweek') }} {{ gameweek }}</h1>
           <p class="page-intro">
-            {% if is_live %}Points update as the matches are played.{% else %}This gameweek is finished, so these are the final numbers.{% endif %}
-            Projections use each player's season average and are a running estimate, not a promise.
+            {% if is_live %}{{ t('live.intro_live', 'Points update as the matches are played.') }}{% else %}{{ t('live.intro_last', 'This gameweek is finished, so these are the final numbers.') }}{% endif %}
+            {{ t('live.projection_note', 'Projections use the season average and are a running estimate, not a promise.') }}
           </p>
         </div>
       </header>
 
       {% if error %}
-        <section class="status-panel error-panel" role="alert"><strong>Live scores unavailable</strong><p>{{ error }}</p></section>
+        <section class="status-panel error-panel" role="alert"><strong>{{ t('live.unavailable', 'Live scores unavailable') }}</strong><p>{{ error }}</p></section>
       {% endif %}
 
       {% if not team_id %}
         <section class="chip-panel">
-          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+          <p class="chip-intro">{{ t('common.enter_team', 'Open My Team once with your FPL Team ID, then come back here.') }}</p>
         </section>
       {% endif %}
 
@@ -35,10 +35,10 @@
         <section class="chip-panel">
           <div class="section-heading">
             <div>
-              <div class="eyebrow">YOUR TEAM</div>
-              <h2>{{ me.total }} points</h2>
+              <div class="eyebrow">{{ t('live.your_team', 'YOUR TEAM') }}</div>
+              <h2>{{ me.total }} {{ t('live.points', 'points') }}</h2>
             </div>
-            <span class="chip-basis">projected {{ me.projected_total }}</span>
+            <span class="chip-basis">{{ t('live.projected', 'projected') }} {{ me.projected_total }}</span>
           </div>
           <p class="chip-intro">
             {{ me.played_count }} players have played{% if me.to_play_count %}, {{ me.to_play_count }} still to play{% endif %}.
@@ -64,13 +64,13 @@
         <section class="chip-panel">
           <div class="section-heading">
             <div>
-              <div class="eyebrow">MINI-LEAGUE</div>
+              <div class="eyebrow">{{ t('live.minileague', 'MINI-LEAGUE') }}</div>
               <h2>{{ league_name }}</h2>
             </div>
-            <span class="chip-basis">{{ table|length }} teams</span>
+            <span class="chip-basis">{{ table|length }} {{ t('live.teams', 'teams') }}</span>
           </div>
           <div class="league-rows">
-            <div class="league-row league-head"><span>#</span><span>Team</span><span>Manager</span><span>Pts</span><span>Proj</span><span>vs you</span></div>
+            <div class="league-row league-head"><span>#</span><span>{{ t('leagues.team', 'Team') }}</span><span>{{ t('leagues.manager', 'Manager') }}</span><span>{{ t('leagues.pts', 'Pts') }}</span><span>{{ t('live.projected', 'Proj') }}</span><span>{{ t('live.vs_you', 'vs you') }}</span></div>
             {% for row in table %}
               {% set index = loop.index %}
               <div class="league-row{% if me and row.entry_id == me.entry_id %} league-you{% endif %}">
@@ -87,7 +87,7 @@
       {% endif %}
 
       <p class="page-footer-note">
-        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Your leagues</a>
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ t('nav.leagues', 'Your leagues') }}</a>
       </p>
     </main>
     <script src="{{ url_for('static', filename='app.js') }}"></script>
