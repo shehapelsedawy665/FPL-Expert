@@ -80,6 +80,34 @@ npm test
 
 The pool is projected without every player's full match history, which pulls its numbers down, so its best XI is rescaled to your own squad's projection before it is compared. Availability comes from the FPL entry history endpoint (`/entry/{id}/history/`), which lists the chips already played.
 
+## Accuracy
+
+Two scripts measure the projections against real results, both walk-forward: every prediction for a gameweek uses only the gameweeks before it.
+
+```bash
+npx tsx scripts/backtest_walkforward.ts 12   # error and ordering, all players
+npx tsx scripts/backtest_picks.ts 12         # what the picks actually scored
+```
+
+Measured on the finished gameweeks 4 to 11 of 2026/27 (8 gameweeks, 231 to 343 eligible players each):
+
+| | Average points per pick | Hit rate (5+ points) | Blank rate (2 or fewer) |
+| --- | --- | --- | --- |
+| Model top ten | 4.66 | 41.3% | 45.0% |
+| Naive points-per-game top ten | 3.91 | 36.3% | 53.8% |
+| Differentials (outside the top 30 by prior points) | 3.84 | 32.5% | 52.5% |
+| Every eligible player | 2.59 | | |
+
+The model beat the naive baseline by 0.75 points per pick and the average player by 2.07. It beat the naive baseline in 5 of the 8 gameweeks and lost in 3 (GW6, GW8, GW10).
+
+Ordering: rank correlation over all eligible players is 0.34. Within the ten picks it is close to zero (-0.07), which is expected: once you are down to ten similar high projections, the order between them is noise.
+
+Prediction error on the picks is 4.67 points for the model against 4.97 for the naive baseline. That is the honest scale of the problem: one player's score in one gameweek is noisy.
+
+Ownership is not published point-in-time. The differential row above therefore uses a prior-information definition (outside the top 30 by points scored before that gameweek) rather than today's ownership, which would leak the future. The script also reports an ownership-based split for comparison; it is labelled as biased and is not the headline.
+
+Limits worth repeating: eight gameweeks is a small sample, the tuning window was two gameweeks, and none of this is a promise of future points.
+
 ## Docker
 
 ```bash
