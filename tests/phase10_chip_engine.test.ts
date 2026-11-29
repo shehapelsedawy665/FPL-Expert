@@ -166,13 +166,13 @@ describe("evaluateChips", () => {
       gameweek: 13,
       availability,
       current_xi_points: 50,
-      bench_points: 9,
+      bench_points: 13,
       captain_points: 8,
       best_xi_points: 56,
       best_squad_points: 54,
     });
     expect(benchBoost.status).toBe("PLAY_NOW");
-    expect(benchBoost.estimated_gain).toBe(9);
+    expect(benchBoost.estimated_gain).toBe(13);
     expect(wildcard.status).toBe("SAVE");
     expect(freeHit.status).toBe("CONSIDER");
     expect(tripleCaptain.status).toBe("USED");
@@ -212,7 +212,7 @@ describe("evaluateChips", () => {
       gameweek: 13,
       availability: deriveChipAvailability(null, 13),
       current_xi_points: 50,
-      bench_points: 9,
+      bench_points: 13,
       captain_points: 8,
       best_xi_points: 62,
       best_squad_points: 70,

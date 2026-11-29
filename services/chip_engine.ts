@@ -38,11 +38,22 @@ export const CHIP_ALLOWANCE: Record<ChipName, { per_season: number; per_half: bo
 };
 
 /** Expected-point gains at which a chip is worth playing or worth watching. */
+/**
+ * When a chip is worth playing, in projected points.
+ *
+ * The triple captain and bench boost bars come from the GW1-11 manager
+ * simulation (scripts/simulate_v4.ts): a manager that plays the triple captain
+ * once the captain projects 9 or more and the bench boost once the bench projects
+ * 12 or more scored 699.6 points over ten seeds against 606.0 with no chips and
+ * 631.5 with chips timed like his. The wildcard bar is the rebuild gain that
+ * rule used, 12 projected points, and it is not allowed before GW4 because a
+ * wildcard before any match has been played rebuilds on priors alone.
+ */
 export const CHIP_THRESHOLDS = {
-  WILDCARD: { play_now: 15, consider: 8 },
+  WILDCARD: { play_now: 12, consider: 8 },
   FREE_HIT: { play_now: 10, consider: 6 },
-  BENCH_BOOST: { play_now: 8, consider: 5 },
-  TRIPLE_CAPTAIN: { play_now: 5, consider: 3 },
+  BENCH_BOOST: { play_now: 12, consider: 8 },
+  TRIPLE_CAPTAIN: { play_now: 9, consider: 6 },
 } as const;
 
 const FPL_CHIP_NAME_MAP: Record<string, ChipName> = {
