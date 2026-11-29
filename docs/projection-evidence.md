@@ -272,3 +272,25 @@ term, which fixed the level and left the ordering alone. Mixing them helps
 neither. A hand-built component sum is not a substitute for the fitted model, and
 fitting each component separately is a much larger build whose only precedent
 here - the gradient-boosted model - did not beat the ridge.
+
+## Planning transfers over several gameweeks (--planner)
+
+The transfer rule judged a move on the next gameweek alone. The planner version
+adds the following gameweeks, each one the same projection scaled by that
+gameweek's scheduled fixture difficulty and venue, with a blank gameweek scoring
+nothing. It reads no future result: fixtures are known in advance and the
+projection is the one the manager already has.
+
+Two seasons where the model is cleanly out of sample (fitted on 2022-23 +
+2023-24), two seeds each:
+
+| Season | One gameweek | Three | Five |
+| --- | --- | --- | --- |
+| 2024-25 | 2193.5 | 2076.5 | 2140.0 |
+| 2025-26 | 1754 | 1801 | 1771 |
+| Mean | 1973.8 | 1938.8 | 1955.5 |
+
+Three gameweeks is worse by 35 on average and five by 18, and the two seasons
+disagree in sign at both settings. The single-gameweek rule stays. The
+approximation is also thin: it knows nothing about who else will be available
+later, about free transfers rolling, or about a chip landing inside the horizon.

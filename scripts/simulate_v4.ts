@@ -115,6 +115,14 @@ export interface Strategy {
    * the plain projection rule.
    */
   captainCeilingWeight?: number | null;
+  /**
+   * Multi-gameweek planning. A transfer is judged on the points it is projected
+   * to add over this gameweek and the next this-many-minus-one, not on the next
+   * gameweek alone. Future gameweeks use only what is knowable now: the player's
+   * current projection and the fixtures already scheduled, with blanks scoring
+   * nothing. One or null keeps the single-gameweek rule.
+   */
+  plannerHorizon?: number | null;
   /** Projected gain a free transfer must clear before it is made. Default 0.5. */
   transferGainThreshold?: number | null;
   /**
@@ -503,6 +511,36 @@ function baseExpected(
 }
 
 let FIXED_FORMATION: [number, number, number] | null = null;
+
+
+/**
+ * Projected points over the planning horizon, using only what is known at the
+ * time of the decision: the current projection for this gameweek, and for later
+ * gameweeks the same projection scaled by that gameweek's scheduled fixture
+ * difficulty and venue, with a blank gameweek scoring nothing. No future result
+ * is read.
+ */
+function horizonExpected(
+  dataset: Dataset,
+  gw: number,
+  expected: Map<number, number>,
+  horizon: number
+): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [id, info] of dataset.players) {
+    let total = expected.get(id) || 0;
+    for (let step = 1; step < horizon; step += 1) {
+      const fixtures = dataset.fixturesByTeamGw.get(`${info.team}-${gw + step}`) || [];
+      if (fixtures.length === 0) continue;
+      const difficulty = fixtures.reduce((sum, fixture) => sum + fixture.difficulty, 0) / fixtures.length;
+      const home = fixtures[0].is_home ? 1 : 0;
+      const factor = Math.max(0.35, 1 + (3 - difficulty) * 0.14 + (home ? 0.05 : -0.03));
+      total += (expected.get(id) || 0) * factor;
+    }
+    out.set(id, total);
+  }
+  return out;
+}
 
 function bestXi(
   squad: number[],
@@ -941,8 +979,13 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       }
     }
 
+    // The transfer decision can look further ahead than the team sheet does.
+    const planning =
+      (strategy.plannerHorizon ?? 1) > 1
+        ? horizonExpected(dataset, gw, expected, strategy.plannerHorizon as number)
+        : expected;
     for (let step = 0; step < Math.max(1, strategy.maxTransfersPerGw ?? 1); step += 1) {
-      const currentValue = bestXi(squad, expected, positionOf).value;
+      const currentValue = bestXi(squad, planning, positionOf).value;
       const budget = squad.reduce((sum, id) => sum + priceOf(id), 0) + bank;
       let best: { sell: number; buy: number; gain: number } | null = null;
       for (const sell of squad) {
@@ -953,7 +996,7 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
           if (budget - priceOf(sell) + priceOf(buy) > BUDGET) continue;
           if (squad.filter((id) => id !== sell && clubOf(id) === clubOf(buy)).length >= 3) continue;
           const trial = squad.map((id) => (id === sell ? buy : id));
-          const gain = bestXi(trial, expected, positionOf).value - currentValue;
+          const gain = bestXi(trial, planning, positionOf).value - currentValue;
           if (!best || gain > best.gain) best = { sell, buy, gain };
         }
       }
