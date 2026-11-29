@@ -108,6 +108,23 @@ Ownership is not published point-in-time. The differential row above therefore u
 
 Limits worth repeating: eight gameweeks is a small sample, the tuning window was two gameweeks, and none of this is a promise of future points.
 
+### What if the model had managed the team?
+
+`npx tsx scripts/simulate_model_manager.ts 4107702 4 11` starts from the real GW4 squad and then, every gameweek, makes the model's decisions using only earlier data: up to N free transfers (no hits), a legal XI, the highest-projected starter as captain, bench auto-subs when a starter does not play. It scores each gameweek with the real points and compares against the real team.
+
+Measured over GW4 to GW11:
+
+| | Points GW4-11 | Season total after GW11 | Estimated overall rank |
+| --- | --- | --- | --- |
+| Real team (net of one -4 hit) | 440 | 638 | about 3.3M |
+| Model, 1 transfer per gameweek | 392 | 590 | about 5.7M |
+| Model, no transfers | 386 | 584 | about 6.1M |
+| Model, 2 transfers per gameweek | 409 | 607 | about 4.9M |
+
+Captaincy was the biggest single gap: the real captains scored 50 across the eight gameweeks, the model's picks would have scored 38. The projection ranks players by average points with a fixture nudge, so it has no view of ceiling; captaining a steady defender is a symptom of that.
+
+Rank is read from the public Overall league standings (points against position), which puts 644 points at rank 3,010,241 today. Assumptions are in the script header: no chips, today's prices (FPL has no point-in-time price endpoint), no hits, and one transfer per gameweek for the headline run.
+
 ## Docker
 
 ```bash
