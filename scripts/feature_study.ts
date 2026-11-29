@@ -17,6 +17,12 @@
 
 import { blendExpected, Dataset, setSeasonWindow } from "./simulate_v4";
 import { loadSeason, parseCsv, DATA_ROOT } from "./simulate_seasons";
+import {
+  FEATURE_NAMES,
+  computeFeatureVector,
+  predictPoints,
+  type FeatureName,
+} from "../services/feature_projection";
 
 const PREVIOUS: Record<string, string> = {
   "2022-23": "2021-22",
@@ -24,38 +30,10 @@ const PREVIOUS: Record<string, string> = {
   "2024-25": "2023-24",
 };
 
-const FEATURES = [
-  "minutes5",
-  "startShare5",
-  "pointsPerGame5",
-  "pointsPer90_5",
-  "xgi90_5",
-  "xg90_5",
-  "xa90_5",
-  "bonus90_5",
-  "saves90_5",
-  "cleanSheets90_5",
-  "teamGoalsFor90",
-  "teamGoalsAgainst90",
-  "fixtureDifficulty",
-  "home",
-  "price",
-  "priceChange3",
-  "ownership",
-  "ownershipChange3",
-  "priorXg90",
-  "priorStartShare",
-  "fplExpectedPoints5",
-  "ict90_5",
-  "threat90_5",
-  "creativity90_5",
-  "influence90_5",
-  "bps90_5",
-  "expectedConceded90_5",
-  "netTransfers3",
-] as const;
-
-type FeatureName = (typeof FEATURES)[number];
+// One list of features, owned by services/feature_projection.ts, so the study
+// and the live app cannot drift apart.
+const FEATURES = FEATURE_NAMES;
+export type { FeatureName };
 
 interface Sample {
   season: string;
@@ -138,66 +116,14 @@ function featuresFor(
   gw: number,
   form: Map<string, { gf: number; ga: number }>
 ): Record<FeatureName, number> | null {
-  const rows = (dataset.history.get(id) || []).slice().sort((a, b) => Number(a.round) - Number(b.round));
-  const before = rows.filter((row) => Number(row.round) < gw);
-  const last5 = before.slice(-5);
-  const last3 = before.slice(-3);
-  if (last5.length < 3) return null;
-  const minutes5 = mean(last5.map((row) => Number(row.minutes)));
-  if (minutes5 < 45) return null;
-  const nineties5 = Math.max(1, last5.reduce((sum, row) => sum + Number(row.minutes), 0) / 90);
-
-  let goalsFor = 0;
-  let goalsAgainst = 0;
-  let teamGames = 0;
-  for (let previous = 1; previous < gw; previous += 1) {
-    const entry = form.get(`${player.team}-${previous}`);
-    if (!entry) continue;
-    goalsFor += entry.gf;
-    goalsAgainst += entry.ga;
-    teamGames += 1;
-  }
-  const fixtures = dataset.fixturesByTeamGw.get(`${player.team}-${gw}`) || [];
-  const fixtureDifficulty = fixtures.length === 0 ? 3 : mean(fixtures.map((fixture) => fixture.difficulty));
-  const home = fixtures.length === 0 ? 0 : (fixtures[0].is_home ? 1 : 0);
-  const priceChange3 = last3.length >= 2 ? Number(last3[last3.length - 1].value ?? 0) - Number(last3[0].value ?? 0) : 0;
-  const ownershipChange3 =
-    last3.length >= 2 ? Number(last3[last3.length - 1].selected ?? 0) - Number(last3[0].selected ?? 0) : 0;
-  const prior = dataset.priors.get(id);
-
-  return {
-    minutes5,
-    startShare5: mean(last5.map((row) => (Number(row.minutes) >= 60 ? 1 : 0))),
-    pointsPerGame5: mean(last5.map((row) => Number(row.total_points))),
-    pointsPer90_5: last5.reduce((sum, row) => sum + Number(row.total_points), 0) / nineties5,
-    xgi90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals) + Number(row.expected_assists), 0) / nineties5,
-    xg90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals), 0) / nineties5,
-    xa90_5: last5.reduce((sum, row) => sum + Number(row.expected_assists), 0) / nineties5,
-    bonus90_5: last5.reduce((sum, row) => sum + Number(row.bonus), 0) / nineties5,
-    saves90_5: last5.reduce((sum, row) => sum + Number(row.saves), 0) / nineties5,
-    cleanSheets90_5: last5.reduce((sum, row) => sum + Number(row.clean_sheets), 0) / nineties5,
-    teamGoalsFor90: teamGames === 0 ? 1.4 : goalsFor / teamGames,
-    teamGoalsAgainst90: teamGames === 0 ? 1.4 : goalsAgainst / teamGames,
-    fixtureDifficulty,
-    home,
-    price: player.price,
-    priceChange3,
-    ownership: Number(last5[last5.length - 1].selected ?? 0),
-    ownershipChange3,
-    priorXg90: prior?.xg90 ?? 0,
-    priorStartShare: prior?.startShare ?? 0,
-    fplExpectedPoints5: mean(last5.map((row) => Number(row.xP ?? 0))),
-    ict90_5: last5.reduce((sum, row) => sum + Number(row.ict_index ?? 0), 0) / nineties5,
-    threat90_5: last5.reduce((sum, row) => sum + Number(row.threat ?? 0), 0) / nineties5,
-    creativity90_5: last5.reduce((sum, row) => sum + Number(row.creativity ?? 0), 0) / nineties5,
-    influence90_5: last5.reduce((sum, row) => sum + Number(row.influence ?? 0), 0) / nineties5,
-    bps90_5: last5.reduce((sum, row) => sum + Number(row.bps ?? 0), 0) / nineties5,
-    expectedConceded90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals_conceded ?? 0), 0) / nineties5,
-    netTransfers3:
-      last3.length >= 2
-        ? (Number(last3[last3.length - 1].transfers_balance ?? 0) - Number(last3[0].transfers_balance ?? 0)) / 1000
-        : 0,
-  };
+  return computeFeatureVector({
+    history: dataset.history.get(id) || [],
+    player,
+    gw,
+    fixturesByTeamGw: dataset.fixturesByTeamGw,
+    teamForm: form,
+    prior: dataset.priors.get(id) || null,
+  });
 }
 
 export function buildSamples(season: string): Sample[] {
@@ -347,11 +273,7 @@ function fitModel(samples: Sample[], lambda = 1): Model {
 }
 
 function predict(model: Model, sample: Sample): number {
-  let value = model.intercept;
-  FEATURES.forEach((feature, index) => {
-    value += model.weights[index] * ((sample.features[feature] - model.mean[index]) / model.sd[index]);
-  });
-  return value;
+  return predictPoints(model, sample.features);
 }
 
 function evaluate(label: string, samples: Sample[], score: (sample: Sample) => number) {

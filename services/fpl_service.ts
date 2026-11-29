@@ -164,6 +164,16 @@ export function validateTeamStrengths(teams: Array<Record<string, any>>): {
 
 // Shared history cache across all routes
 const sharedPlayerHistoryCache = new Map<number, Array<Record<string, any>>>();
+// Last season's totals per player, used by the feature projection's prior rates.
+const sharedPlayerPriorCache = new Map<number, Array<Record<string, any>>>();
+
+export function getSharedPlayerPriors(): Record<number, Array<Record<string, any>>> {
+  const result: Record<number, Array<Record<string, any>>> = {};
+  for (const [id, past] of sharedPlayerPriorCache.entries()) {
+    result[id] = past;
+  }
+  return result;
+}
 
 export function getSharedPlayerHistories(): Record<number, Array<Record<string, any>>> {
   const result: Record<number, Array<Record<string, any>>> = {};
@@ -198,6 +208,9 @@ export async function fetchPlayerHistories(
           if (summary && Array.isArray(summary.history)) {
             sharedPlayerHistoryCache.set(id, summary.history);
             result[id] = summary.history;
+          }
+          if (summary && Array.isArray(summary.history_past)) {
+            sharedPlayerPriorCache.set(id, summary.history_past);
           }
         } catch {
           // If summary fails for a single player, continue with others

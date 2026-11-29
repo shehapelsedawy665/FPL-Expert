@@ -18,6 +18,7 @@ import {
   fetchTeamData,
   fetchPlayerHistories,
   getSharedPlayerHistories,
+  getSharedPlayerPriors,
   fixtureDataForTeam,
   addFixtureData,
   addHistoryTeamNames,
@@ -27,6 +28,8 @@ import {
 } from "./services/fpl_service";
 import { addRatings, numberValue } from "./services/rating_engine";
 import { analyzeTeamSquad } from "./services/team_analyzer";
+import { featureProjectionEnabled } from "./services/feature_projection";
+import { loadFeatureModelFile } from "./services/feature_model_file";
 import {
   buildPlayerPredictionFeatures,
   buildBulkPredictionFeatures,
@@ -222,6 +225,14 @@ app.use(async (req: Request, res: Response, next: any) => {
 let poolProjectionCache: { built_at: number; players: Array<Record<string, any>> } | null = null;
 const POOL_PROJECTION_TTL_MS = 10 * 60 * 1000;
 
+/**
+ * The fitted feature model, when it is switched on. One place decides, so every
+ * route that projects points either uses the measured model or none of them do.
+ */
+function activeFeatureModel() {
+  return featureProjectionEnabled() ? loadFeatureModelFile() : null;
+}
+
 async function getPoolProjections(): Promise<Array<Record<string, any>>> {
   if (poolProjectionCache && Date.now() - poolProjectionCache.built_at < POOL_PROJECTION_TTL_MS) {
     return poolProjectionCache.players;
@@ -244,6 +255,8 @@ async function getPoolProjections(): Promise<Array<Record<string, any>>> {
     allFixtures: fixtures,
     allTeams: bootstrap.teams,
     playerHistories: getSharedPlayerHistories(),
+    featureModel: activeFeatureModel(),
+    playerPriors: getSharedPlayerPriors(),
   });
 
   const costById: Record<number, number> = {};
@@ -671,6 +684,8 @@ app.get("/my-team", async (req: Request, res: Response) => {
           ...(teamData.player_histories || {}),
           ...getSharedPlayerHistories(),
         },
+        featureModel: activeFeatureModel(),
+        playerPriors: getSharedPlayerPriors(),
       }
     );
 
@@ -767,6 +782,8 @@ app.get("/api/my-team", async (req: Request, res: Response) => {
           ...(teamData.player_histories || {}),
           ...getSharedPlayerHistories(),
         },
+        featureModel: activeFeatureModel(),
+        playerPriors: getSharedPlayerPriors(),
       }
     );
 
@@ -1659,6 +1676,8 @@ app.get("/api/chips", async (req: Request, res: Response) => {
           ...(teamData.player_histories || {}),
           ...getSharedPlayerHistories(),
         },
+        featureModel: activeFeatureModel(),
+        playerPriors: getSharedPlayerPriors(),
       }
     );
 

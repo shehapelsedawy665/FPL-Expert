@@ -22,6 +22,14 @@ import {
   CalibratedExpectedPointsResult,
   CalibrationStatus,
 } from "./calibration_service";
+import {
+  buildFixturesByTeamGw,
+  buildTeamForm,
+  describeProjection,
+  priorFromHistoryPast,
+  projectAll,
+  type FeatureModelFile,
+} from "./feature_projection";
 
 export const DECISION_ENGINE_VERSION_V1 = "6a.1.0";
 export const EPSILON = 1e-9;
@@ -83,6 +91,15 @@ export interface DecisionSquadPlayer {
 
   // Resolved usable decision value
   decision_expected_points: number;
+
+  /**
+   * Which projection produced the number, and what it rests on. The feature
+   * model is a fitted per-position regression on point-in-time form, xGI,
+   * minutes, fixtures, price and ownership; the fallback is the app's own
+   * expected-points model.
+   */
+  projection_source?: "feature_model" | "expected_points_model";
+  projection_reason?: string | null;
 
   // Legacy comparison scores (preserved for explainability/regression)
   expert_score?: number;
@@ -1107,8 +1124,54 @@ export function buildDecisionSquadFromPlayers(options: {
   allFixtures?: Array<Record<string, any>> | null;
   allTeams?: Array<Record<string, any>> | null;
   playerHistories?: Record<number, Array<Record<string, any>>> | null;
+  /** Fitted feature model. When absent, the app's own projection is used. */
+  featureModel?: FeatureModelFile | null;
+  /** Last season's per-player totals, for the prior-rate features. */
+  playerPriors?: Record<number, Array<Record<string, any>>> | null;
 }): DecisionSquadPlayer[] {
-  const { players, snapshot, allFixtures = null, allTeams = null, playerHistories = null } = options;
+  const {
+    players,
+    snapshot,
+    allFixtures = null,
+    allTeams = null,
+    playerHistories = null,
+    featureModel = null,
+    playerPriors = null,
+  } = options;
+
+  // The feature projection, when it is switched on: same features, same weights
+  // and the same code the season study used, so the live number is the number
+  // that was measured.
+  const predictionGw = Number(snapshot?.boundary?.prediction_gameweek) || 0;
+  let featureProjection: ReturnType<typeof projectAll> | null = null;
+  if (featureModel && predictionGw > 0) {
+    const byId = new Map<number, { name: string; position: number; team: number; price: number }>();
+    for (const player of players) {
+      const id = Number(player.id);
+      if (!Number.isFinite(id) || id <= 0) continue;
+      byId.set(id, {
+        name: String(player.web_name || player.name || `Player ${id}`),
+        position: Number(player.element_type) || 3,
+        team: Number(player.team) || 0,
+        price: Number(player.now_cost) || 45,
+      });
+    }
+    const fixtures = Array.isArray(allFixtures) ? allFixtures : [];
+    try {
+      featureProjection = projectAll({
+        players: byId,
+        historyFor: (id) => (playerHistories ? playerHistories[id] || null : null),
+        priorFor: (id) => priorFromHistoryPast(playerPriors ? playerPriors[id] : null),
+        gw: predictionGw,
+        fixturesByTeamGw: buildFixturesByTeamGw(fixtures),
+        teamForm: buildTeamForm(fixtures),
+        modelFile: featureModel,
+      });
+    } catch (error) {
+      console.error("Feature projection error:", error);
+      featureProjection = null;
+    }
+  }
 
   return players.map((p) => {
     const history = playerHistories ? playerHistories[p.id] || null : null;
@@ -1142,9 +1205,21 @@ export function buildDecisionSquadFromPlayers(options: {
     });
 
     const fixtureCount = features.fixtures.prediction_gw_fixture_count;
-    const rawXpts = typeof pointsResult.expected_points_next_gameweek?.value === "number"
-      ? pointsResult.expected_points_next_gameweek.value
-      : (pointsResult.breakdown?.expected_points_next_gameweek ?? 0.0);
+    const modelXpts = featureProjection ? featureProjection.points.get(Number(p.id)) : undefined;
+    const usingFeatureModel = typeof modelXpts === "number" && Number.isFinite(modelXpts);
+    const rawXpts = usingFeatureModel
+      ? (modelXpts as number)
+      : typeof pointsResult.expected_points_next_gameweek?.value === "number"
+        ? pointsResult.expected_points_next_gameweek.value
+        : (pointsResult.breakdown?.expected_points_next_gameweek ?? 0.0);
+    const modelVector = featureProjection ? featureProjection.vectors.get(Number(p.id)) : undefined;
+    const positionModel = featureProjection
+      ? featureProjection.models.get(Number(p.element_type) || 3)
+      : undefined;
+    const projectionReason =
+      usingFeatureModel && modelVector && positionModel
+        ? describeProjection(positionModel, modelVector, modelXpts as number)
+        : null;
     const calStatus = CalibrationStatus.INSUFFICIENT_DATA; // Phase 5 currently inactive
 
     const decisionXpts = resolveDecisionExpectedPoints({
@@ -1209,6 +1284,8 @@ export function buildDecisionSquadFromPlayers(options: {
       calibrated_expected_points: null,
       calibration_status: calStatus,
       decision_expected_points: decisionXpts,
+      projection_source: usingFeatureModel ? "feature_model" : "expected_points_model",
+      projection_reason: projectionReason,
 
       expert_score: p.expert_score,
       future_fpl_score: p.future_fpl_score,

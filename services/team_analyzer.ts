@@ -12,6 +12,7 @@ import {
   buildDecisionSquadFromPlayers,
 } from "./decision_engine";
 import { applyActiveGlobalOverrides } from "./availability_intelligence";
+import type { FeatureModelFile } from "./feature_projection";
 import {
   aggregateFromElement,
   chooseCaptain,
@@ -390,6 +391,8 @@ export function analyzeTeamSquad(
     allFixtures?: Array<Record<string, any>>;
     allTeams?: Array<Record<string, any>>;
     playerHistories?: Record<number, Array<Record<string, any>>>;
+    featureModel?: FeatureModelFile | null;
+    playerPriors?: Record<number, Array<Record<string, any>>> | null;
   }
 ): {
   summary: Record<string, any>;
@@ -524,6 +527,8 @@ export function analyzeTeamSquad(
         allFixtures: options.allFixtures,
         allTeams: options.allTeams,
         playerHistories: options.playerHistories,
+        featureModel: options.featureModel || null,
+        playerPriors: options.playerPriors || null,
       });
       decisionEngineResult = runFplDecisionEngine({
         squad: decisionSquad,
