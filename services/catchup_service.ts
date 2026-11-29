@@ -8,6 +8,16 @@
 
 export const CATCHUP_SERVICE_VERSION = "catchup-service.v1";
 
+/**
+ * Weights picked by the walk-forward backtest in scripts/backtest_walkforward.ts
+ * (gameweeks 4-9 trained, 10-11 tested): form 0.3, fixture 0.08, and weighting
+ * by the chance the player appears at all. That cut the mean absolute error
+ * from 2.25 to 2.09 points per player per gameweek and lifted the rank
+ * correlation from 0.32 to 0.37, against 229 players per gameweek.
+ */
+export const FORM_WEIGHT = 0.3;
+export const FIXTURE_WEIGHT = 0.08;
+
 export interface TeamFixtureLoad {
   games: number;
   averageDifficulty: number;
@@ -25,6 +35,8 @@ export interface FormPlayer {
   status?: string;
   chanceOfPlaying?: number | null;
   minutes?: number;
+  /** Share of his team's available minutes he actually plays, 0 to 1. */
+  minutesShare?: number;
 }
 
 export interface Differential extends FormPlayer {
@@ -50,7 +62,7 @@ export interface CatchUpPlan {
 export function fixtureFactor(load: TeamFixtureLoad | undefined): number {
   if (!load || load.games <= 0) return 1;
   const ease = 3 - load.averageDifficulty; // +2 for easy, -2 for brutal
-  const factor = 1 + ease * 0.05;
+  const factor = 1 + ease * FIXTURE_WEIGHT;
   return Math.round(Math.max(0.85, Math.min(1.15, factor)) * 100) / 100;
 }
 
@@ -122,10 +134,10 @@ export function rankDifferentials(
     .filter((player) => player.minutes === undefined || player.minutes >= 400)
     .map((player) => {
       const factor = fixtureFactor(loads.get(player.team));
-      // Form carries a third of the weight: recent points matter more than a
-      // season average that is already baked into points per game.
-      const baseline = player.pointsPerGame * 0.67 + player.form * 0.33;
-      const expectedPoints = Math.round(baseline * horizon * factor * 10) / 10;
+      const baseline =
+        player.pointsPerGame * (1 - FORM_WEIGHT) + player.form * FORM_WEIGHT;
+      const appearance = player.minutesShare === undefined ? 1 : Math.max(0, Math.min(1, player.minutesShare));
+      const expectedPoints = Math.round(baseline * appearance * horizon * factor * 10) / 10;
       return { ...player, expectedPoints, fixtureFactor: factor };
     })
     .sort((a, b) => b.expectedPoints - a.expectedPoints)

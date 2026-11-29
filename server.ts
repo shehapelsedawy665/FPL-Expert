@@ -2018,6 +2018,10 @@ function formPlayersFromBootstrap(bootstrap: Record<string, any>): FormPlayer[] 
     teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
   }
   const positionNames: Record<number, string> = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
+  const teamGames = new Map<number, number>();
+  for (const team of (bootstrap as any).teams || []) {
+    teamGames.set(Number(team.id), Number(team.played) || 0);
+  }
   return ((bootstrap as any).players || []).map((player: any) => ({
     element: Number(player.id),
     name: String(player.web_name || `Player ${player.id}`),
@@ -2032,6 +2036,10 @@ function formPlayersFromBootstrap(bootstrap: Record<string, any>): FormPlayer[] 
         ? null
         : Number(player.chance_of_playing_next_round),
     minutes: Number(player.minutes) || 0,
+    minutesShare:
+      (teamGames.get(Number(player.team)) || 0) > 0
+        ? Math.min(1, (Number(player.minutes) || 0) / ((teamGames.get(Number(player.team)) || 1) * 90))
+        : 1,
   }));
 }
 

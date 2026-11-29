@@ -74,7 +74,7 @@ describe("rankDifferentials", () => {
     expect(ranked).toHaveLength(2);
     const differential = ranked.find((player) => player.name === "Differential")!;
     expect(differential.expectedPoints).toBeGreaterThan(0);
-    expect(differential.fixtureFactor).toBe(1.05);
+    expect(differential.fixtureFactor).toBe(1.08);
   });
 });
 
