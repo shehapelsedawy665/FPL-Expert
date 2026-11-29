@@ -117,6 +117,13 @@ export interface Strategy {
   captainCeilingWeight?: number | null;
   /** Projected gain a free transfer must clear before it is made. Default 0.5. */
   transferGainThreshold?: number | null;
+  /**
+   * Wildcard timing by the season's own history: fire when this week's rebuild
+   * gain is in the top slice of every gain seen so far this season, and above an
+   * absolute floor. A fixed gameweek is never used.
+   */
+  wildcardPercentile?: number | null;
+  wildcardMinGain?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
   horizon?: number;
@@ -749,6 +756,8 @@ export interface SeasonResult {
 }
 
 export function simulateSeason(dataset: Dataset, strategy: Strategy, label: string): SeasonResult {
+  // Per-season memory for the adaptive wildcard rule.
+  (globalThis as any).__wcGains = [];
   const weightPer90 = strategy.weightPer90 ?? 0.7;
   const splitByPosition = strategy.splitByPosition ?? false;
   const horizon = Math.max(1, strategy.horizon ?? 1);
@@ -879,7 +888,29 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       }
       // A squad that has stopped being picked is rebuilt even when the gain
       // rule would not fire: the wildcard repairs a broken fifteen.
-      if (fixed || needsRepair || (rebuild && gain >= (strategy.wildcardGainThreshold as number))) {
+      // Adaptive rule: compare this week's rebuild gain with every gain the
+      // season has produced so far, so a quiet season does not wait for a number
+      // it will never reach and a wild season does not fire on noise.
+      let adaptive = false;
+      if (rebuild) {
+        const history = (globalThis as any).__wcGains as number[] | undefined;
+        const gains: number[] = history || [];
+        if (
+          (strategy.wildcardPercentile ?? null) !== null &&
+          gains.length >= 6 &&
+          gain >= (strategy.wildcardMinGain ?? 8)
+        ) {
+          const sorted = [...gains].sort((a, b) => a - b);
+          const bar = sorted[Math.min(sorted.length - 1, Math.floor((strategy.wildcardPercentile as number) * sorted.length))];
+          adaptive = gain >= bar;
+        }
+      }
+      if (rebuild) {
+        const store = ((globalThis as any).__wcGains as number[] | undefined) || [];
+        store.push(gain);
+        (globalThis as any).__wcGains = store;
+      }
+      if (fixed || needsRepair || adaptive || (rebuild && gain >= (strategy.wildcardGainThreshold as number))) {
         squad = rebuild ?? wildcardSquad(dataset, expected, positionOf, squad);
         bank = Math.max(0, BUDGET - squad.reduce((sum, id) => sum + priceOf(id), 0));
         usedChips.add("wildcard");

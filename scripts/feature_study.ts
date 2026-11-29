@@ -232,7 +232,7 @@ export interface Model {
   intercept: number;
 }
 
-function fitModel(samples: Sample[], lambda = 1): Model {
+function fitModel(samples: Sample[], lambda = 1, weightOf?: (sample: Sample) => number): Model {
   const dims = FEATURES.length;
   const means = FEATURES.map((feature) => mean(samples.map((sample) => sample.features[feature])));
   const sds = FEATURES.map((feature, index) => {
@@ -245,9 +245,12 @@ function fitModel(samples: Sample[], lambda = 1): Model {
   const xtx: number[][] = Array.from({ length: dim }, () => new Array(dim).fill(0));
   const xty = new Array(dim).fill(0);
   for (let row = 0; row < design.length; row += 1) {
+    // Optional sample weight, so a study can ask whether the model should care
+    // more about the players who actually return points.
+    const weight = weightOf ? weightOf(samples[row]) : 1;
     for (let i = 0; i < dim; i += 1) {
-      xty[i] += design[row][i] * targets[row];
-      for (let j = 0; j < dim; j += 1) xtx[i][j] += design[row][i] * design[row][j];
+      xty[i] += weight * design[row][i] * targets[row];
+      for (let j = 0; j < dim; j += 1) xtx[i][j] += weight * design[row][i] * design[row][j];
     }
   }
   for (let i = 1; i < dim; i += 1) xtx[i][i] += lambda;

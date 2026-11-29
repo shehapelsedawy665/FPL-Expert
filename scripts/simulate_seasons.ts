@@ -726,6 +726,8 @@ async function main() {
       ["--captain-minutes", "captainRequireLastMinutes"],
       ["--captain-ceiling", "captainCeilingWeight"],
       ["--gain", "transferGainThreshold"],
+      ["--wc-pct", "wildcardPercentile"],
+      ["--wc-min", "wildcardMinGain"],
     ] as Array<[string, keyof Strategy]>) {
       const value = argValue(flag);
       if (value !== null) (rules as any)[key] = value;
