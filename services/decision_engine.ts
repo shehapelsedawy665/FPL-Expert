@@ -1221,8 +1221,16 @@ export function buildDecisionSquadFromPlayers(options: {
     const fixtureCount = features.fixtures.prediction_gw_fixture_count;
     const modelXpts = featureProjection ? featureProjection.points.get(Number(p.id)) : undefined;
     const usingFeatureModel = typeof modelXpts === "number" && Number.isFinite(modelXpts);
+    // The fitted feature model reads history and fixtures only, so it knows
+    // nothing about the club's own team news. A player the manager has been told
+    // is doubtful must not keep a full projection, or he tops the shortlist on a
+    // quarter chance of playing.
+    const officialChance =
+      typeof p.chance_of_playing_next_round === "number" && Number.isFinite(p.chance_of_playing_next_round)
+        ? Math.max(0, Math.min(1, Number(p.chance_of_playing_next_round) / 100))
+        : 1;
     const rawXpts = usingFeatureModel
-      ? (modelXpts as number)
+      ? (modelXpts as number) * officialChance
       : typeof pointsResult.expected_points_next_gameweek?.value === "number"
         ? pointsResult.expected_points_next_gameweek.value
         : (pointsResult.breakdown?.expected_points_next_gameweek ?? 0.0);
@@ -1232,7 +1240,9 @@ export function buildDecisionSquadFromPlayers(options: {
       : undefined;
     const projectionReason =
       usingFeatureModel && modelVector && positionModel
-        ? describeProjection(positionModel, modelVector, modelXpts as number)
+        ? `${describeProjection(positionModel, modelVector, modelXpts as number)}${
+            officialChance < 1 ? ` | scaled by ${Math.round(officialChance * 100)}% chance of playing` : ""
+          }`
         : null;
     const distribution =
       predictionGw > 0

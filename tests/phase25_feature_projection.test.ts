@@ -218,3 +218,52 @@ describe("the decision engine uses the feature model when it is given one", () =
     expect(withoutModel[0].projection_reason).toBeNull();
   });
 });
+
+describe("team news scales the projection", () => {
+  const snapshot = new PredictionSnapshot({
+    snapshot_id: "snapshot_gw13_availability_test",
+    boundary: {
+      last_finished_gameweek: 12,
+      in_progress_gameweek: null,
+      prediction_gameweek: 13,
+      historical_cutoff_gameweek: 12,
+    } as any,
+  });
+  const history: Record<number, Array<Record<string, any>>> = {
+    1: [row(8, 90, 5), row(9, 90, 7), row(10, 90, 3), row(11, 90, 4), row(12, 90, 6)],
+  };
+  const fixtures = [
+    { event: 13, team_h: 7, team_a: 9, team_h_difficulty: 2, team_a_difficulty: 5, finished: false },
+  ];
+  const build = (chance: number | null) =>
+    buildDecisionSquadFromPlayers({
+      players: [
+        {
+          id: 1,
+          web_name: "Test Forward",
+          element_type: 4,
+          team: 7,
+          now_cost: 85,
+          status: "d",
+          chance_of_playing_next_round: chance,
+          minutes: 900,
+        },
+      ],
+      snapshot,
+      allFixtures: fixtures,
+      allTeams: [{ id: 7, short_name: "HOM" }, { id: 9, short_name: "AWY" }],
+      playerHistories: history,
+      playerPriors: { 1: [{ minutes: 2700, starts: 30, games: 34, expected_goals: 15 }] },
+      featureModel: identityModel(),
+    })[0];
+
+  it("keeps the full projection when the club says nothing", () => {
+    expect(build(null).raw_expected_points).toBeCloseTo(7, 4);
+  });
+
+  it("cuts it to the stated chance of playing", () => {
+    const doubtful = build(25);
+    expect(doubtful.raw_expected_points).toBeCloseTo(1.75, 4);
+    expect(doubtful.projection_reason).toContain("25% chance of playing");
+  });
+});
