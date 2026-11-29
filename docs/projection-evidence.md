@@ -239,3 +239,15 @@ On the 2026-27 replay, which is observed rather than blind, GW1-11 goes from 508
 to 482. That is the opposite direction to the 2025-26 result and it is reported
 as measured. The 2025-26 evidence is 38 gameweeks over three seeds; the replay is
 eleven gameweeks of one run.
+
+The term's effect on ranking is close to nothing, which is the part that decides
+selection. On the 2026-27 in-season window (GW6-11, 1.3k rows) it moves the
+primary model's error from 2.145 to 2.195, its bias from -0.471 to -0.157, its
+rank correlation from 0.321 to 0.306, and its top fifteen from 4.81 to 4.74. On
+2025-26 held out it moves the same three the other way (0.320 to 0.330, top
+fifteen 4.48 to 4.68). The level is corrected in both; the ordering is not.
+
+So the honest read is: the level bias is real and the rule term fixes it, but the
+ordering is unchanged, and a season total built on an unchanged ordering is a coin
+flip - plus 200 on one season, minus 28 on another. It stays behind
+FPL_STRUCTURAL_DC and is not shipped as the default.

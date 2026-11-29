@@ -15,6 +15,7 @@ import {
   buildFixturesByTeamGw,
   buildTeamForm,
   computeFeatureVector,
+  defensiveContributionPoints,
   predictPoints,
   type FeatureModelFile,
 } from "../services/feature_projection";
@@ -115,7 +116,11 @@ function main(): void {
       });
       if (!vector) continue;
 
-      const primary = predictPoints(models.get(player.position), vector);
+      const dcTerm =
+        process.env.FPL_STRUCTURAL_DC === "1"
+          ? defensiveContributionPoints(history as Array<Record<string, any>>, player.position, gw)
+          : 0;
+      const primary = predictPoints(models.get(player.position), vector) + dcTerm;
       const minutesSoFar = history.reduce((sum: number, row: any) => sum + (Number(row.minutes) || 0), 0);
       const pointsSoFar = history.reduce((sum: number, row: any) => sum + (Number(row.total_points) || 0), 0);
       const seasonAverage = pointsSoFar / Math.max(1, history.length);
