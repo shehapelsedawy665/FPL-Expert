@@ -201,8 +201,12 @@ export function loadSeason(season: string, previousSeason: string | null): Datas
       saves: num(row.saves),
       clean_sheets: num(row.clean_sheets),
       goals_conceded: num(row.goals_conceded),
-      // Defensive contribution points did not exist before 2025/26.
-      defensive_contribution: 0,
+      // Defensive contribution points did not exist before 2025/26, so older
+      // seasons carry zeros here. That is a fact about the data, not a fill.
+      defensive_contribution: num(row.defensive_contribution),
+      clearances_blocks_interceptions: num(row.clearances_blocks_interceptions),
+      recoveries: num(row.recoveries),
+      tackles: num(row.tackles),
       yellow_cards: num(row.yellow_cards),
       red_cards: num(row.red_cards),
       total_points: num(row.total_points),
@@ -550,6 +554,7 @@ async function main() {
     "2022-23": "2021-22",
     "2023-24": "2022-23",
     "2024-25": "2023-24",
+    "2025-26": "2024-25",
     "2021-22": "2020-21",
   };
 

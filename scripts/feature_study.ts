@@ -20,6 +20,7 @@ import { loadSeason, parseCsv, DATA_ROOT } from "./simulate_seasons";
 import {
   FEATURE_NAMES,
   computeFeatureVector,
+  defensiveContributionPoints,
   predictPoints,
   type FeatureName,
 } from "../services/feature_projection";
@@ -163,7 +164,14 @@ export function expectedFromModel(
       out.set(id, shipped ? shipped.get(id) || 0 : 0);
       continue;
     }
-    out.set(id, Math.max(0, predict(model, { season: "", gw, id, position: player.position, target: 0, features })));
+    const projected = Math.max(0, predict(model, { season: "", gw, id, position: player.position, target: 0, features }));
+    // Off by default so every earlier measurement stays reproducible; the
+    // harness turns it on with FPL_STRUCTURAL_DC=1.
+    const dc =
+      process.env.FPL_STRUCTURAL_DC === "1"
+        ? defensiveContributionPoints(dataset.history.get(id) || [], player.position, gw)
+        : 0;
+    out.set(id, projected + dc);
   }
   return out;
 }

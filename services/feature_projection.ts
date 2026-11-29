@@ -226,6 +226,28 @@ export function computeFeatureVector(inputs: FeatureInputs): FeatureVector | nul
   };
 }
 
+/**
+ * Defensive contribution points, paid as the scoring rule pays them.
+ *
+ * From 2025/26 a defender earns two points for ten or more clearances, blocks,
+ * interceptions and tackles in a match, and a midfielder or forward earns two
+ * for twelve or more including recoveries. The seasons the model is fitted on
+ * predate that rule, so no fitted weight can carry it: the term is the rule
+ * itself, times the share of his recent matches where he cleared the bar.
+ */
+export function defensiveContributionPoints(
+  history: Array<Record<string, any>>,
+  position: number,
+  gw: number
+): number {
+  if (position === 1) return 0;
+  const threshold = position === 2 ? 10 : 12;
+  const before = history.filter((row) => Number(row.round) < gw && Number(row.minutes) > 0).slice(-5);
+  if (before.length === 0) return 0;
+  const cleared = before.filter((row) => Number(row.defensive_contribution || 0) >= threshold).length;
+  return (2 * cleared) / before.length;
+}
+
 export function predictPoints(model: Model, vector: FeatureVector): number {
   let value = model.intercept;
   FEATURE_NAMES.forEach((feature, index) => {

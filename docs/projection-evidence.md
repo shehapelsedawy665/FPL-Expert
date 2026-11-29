@@ -195,3 +195,47 @@ kind of feature is not where the remaining points are. That matches the two othe
 structural attempts that failed: the gradient-boosted model (0.339 against 0.337)
 and the interaction terms (neutral). The next real gain has to come from a
 different input, not a different weighting of the ones available.
+
+## Defensive contribution, paid as a rule (scripts/dc_study.ts)
+
+From 2025-26 a defender earns two points for ten or more clearances, blocks,
+interceptions and tackles in a match, and a midfielder or forward two for twelve
+or more. Every season the model is fitted on predates the rule, so no fitted
+weight can carry it, and that is the likeliest cause of the defender gap the
+over/under study found. The public 2022-25 match files carry no action counts, so
+the history cannot be rescored under current rules. The term is therefore paid
+from the player's own recent matches: two points times the share of his last five
+appearances where he cleared the bar, keepers excluded.
+
+How often the bar is cleared, from the data itself:
+
+| Season | Defender | Midfielder | Forward |
+| --- | --- | --- | --- |
+| 2025-26 | 20.8% | 11.0% | 0.6% |
+| 2026-27 to date | 21.6% | 8.5% | 0.2% |
+
+So the term is worth about 0.42 points a game to a defender and 0.2 to a
+midfielder, and the rule has not changed between the two seasons.
+
+Fitted on 2022-23 + 2023-24, scored on 2025-26 GW21-38 (3.4k rows):
+
+| | Correlation | Error | Top fifteen | Bias |
+| --- | --- | --- | --- | --- |
+| Without | 0.320 | 2.14 | 4.48 | -0.36 |
+| With | 0.330 | 2.21 | 4.68 | 0.00 |
+
+By position, without to with: defenders 0.304 to 0.315 correlation and -0.52 to
+0.00 bias; midfielders 0.322 to 0.350 and -0.22 to +0.13; forwards 0.243 to 0.251;
+keepers unchanged, correctly, since the rule does not pay them. Error rises
+slightly because the term moves 62% of defender appearances away from a zero the
+rule did not pay, while ranking and the level both improve.
+
+Through the full-season harness on 2025-26 (3 seeds, reactive chips, rules as
+shipped): 1755 points without the term, 1955 with it, range 1950-1958. On
+2024-25, which predates the rule, both runs give 2193.5 exactly, so the term is
+inert where the rule does not exist.
+
+On the 2026-27 replay, which is observed rather than blind, GW1-11 goes from 508
+to 482. That is the opposite direction to the 2025-26 result and it is reported
+as measured. The 2025-26 evidence is 38 gameweeks over three seeds; the replay is
+eleven gameweeks of one run.
