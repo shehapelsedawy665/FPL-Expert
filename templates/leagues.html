@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Leagues · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">MINI-LEAGUES</div>
+          <h1>Your leagues</h1>
+          <p class="page-intro">Your rank in every mini-league, the gap to the top, and the teams right around you.</p>
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="status-panel error-panel" role="alert"><strong>Leagues unavailable</strong><p>{{ error }}</p></section>
+      {% endif %}
+
+      {% if not team_id %}
+        <section class="chip-panel">
+          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+        </section>
+      {% elif leagues|length == 0 and not error %}
+        <section class="chip-panel">
+          <p class="chip-intro">No mini-leagues found for this team. Global leagues are skipped on purpose.</p>
+        </section>
+      {% endif %}
+
+      {% for league in leagues %}
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div>
+              <div class="eyebrow">MINI-LEAGUE</div>
+              <h2>{{ league.name }}</h2>
+            </div>
+            <span class="chip-basis">
+              {% if league.rank %}#{{ league.rank }} of {{ league.rank_count }}{% else %}not in this league{% endif %}
+            </span>
+          </div>
+          {% if league.rank %}
+            <p class="chip-intro">{{ league.total }} points, {{ league.gap_to_leader }} behind the leader ({{ league.leader_total }}).</p>
+            <div class="league-rows">
+              <div class="league-row league-head"><span>#</span><span>Team</span><span>Manager</span><span>Pts</span><span>Gap</span><span>GW</span></div>
+              {% for rival in league.ahead %}
+                <div class="league-row"><span>{{ rival.rank }}</span><span>{{ rival.team_name }}</span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>+{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
+              {% endfor %}
+              <div class="league-row league-you"><span>{{ league.rank }}</span><span><strong>You</strong></span><span>—</span><span>{{ league.total }}</span><span>—</span><span>—</span></div>
+              {% for rival in league.behind %}
+                <div class="league-row"><span>{{ rival.rank }}</span><span>{{ rival.team_name }}</span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+      {% endfor %}
+    </main>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>

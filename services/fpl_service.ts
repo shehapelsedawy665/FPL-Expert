@@ -834,3 +834,30 @@ export function formatDeadlineCountdown(msUntilDeadline: number): string {
   if (hours > 0) return `${hours}h ${minutes}m`;
   return `${minutes}m`;
 }
+
+export const FPL_LEAGUE_STANDINGS_URL =
+  "https://fantasy.premierleague.com/api/leagues-classic/{league_id}/standings/";
+
+export async function fetchEntryLeagues(teamId: number): Promise<Record<string, any>> {
+  const entry = await fetchTeamEntry(teamId);
+  const leagues = entry && typeof entry === "object" ? entry.leagues : null;
+  return leagues && typeof leagues === "object" ? leagues : {};
+}
+
+export async function fetchClassicLeagueStandings(
+  leagueId: number
+): Promise<Array<Record<string, any>>> {
+  if (!Number.isFinite(leagueId) || leagueId <= 0) return [];
+  const cacheKey = `league-standings:${leagueId}`;
+  const cached = responseCache.get(cacheKey);
+  if (cached) return cached;
+  const url = FPL_LEAGUE_STANDINGS_URL.replace("{league_id}", String(leagueId));
+  try {
+    const payload = await fetchJson(url, "the FPL league service");
+    const rows = Array.isArray(payload?.standings?.results) ? payload.standings.results : [];
+    responseCache.set(cacheKey, rows);
+    return rows;
+  } catch {
+    return [];
+  }
+}

@@ -6,6 +6,8 @@ import {
   fetchBootstrapData,
   fetchFixtures,
   fetchTeamHistory,
+  fetchEntryLeagues,
+  fetchClassicLeagueStandings,
   getNextEvent,
   formatDeadlineCountdown,
   fetchPlayerSummary,
@@ -74,6 +76,13 @@ import {
   type ChipRecommendation,
 } from "./services/chip_engine";
 import { buildDecisionSquadFromPlayers } from "./services/decision_engine";
+import {
+  buildLeagueComparison,
+  isMiniLeague,
+  sortLeaguesForDisplay,
+  LEAGUE_SERVICE_VERSION,
+  type LeagueComparison,
+} from "./services/league_service";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1581,6 +1590,74 @@ app.get("/api/chips", async (req: Request, res: Response) => {
   } catch (error: any) {
     const status = error instanceof FPLTeamError ? 404 : 500;
     res.status(status).json({ error: error?.message || "Failed to build chip recommendations" });
+  }
+});
+
+// Mini-league comparison
+async function buildLeagueComparisons(teamId: number): Promise<LeagueComparison[]> {
+  const leagues = await fetchEntryLeagues(teamId);
+  const classic = Array.isArray(leagues.classic) ? leagues.classic : [];
+  const mine = classic.filter((league: any) => isMiniLeague(league));
+
+  const comparisons: LeagueComparison[] = [];
+  for (const league of mine) {
+    const rows = await fetchClassicLeagueStandings(Number(league.id));
+    if (rows.length === 0) continue;
+    comparisons.push(buildLeagueComparison(league, rows, teamId));
+  }
+  return sortLeaguesForDisplay(comparisons);
+}
+
+app.get("/leagues", async (req: Request, res: Response) => {
+  const teamIdStr =
+    typeof req.query.team_id === "string" && req.query.team_id.trim()
+      ? req.query.team_id.trim()
+      : String(res.locals.team_id || "");
+
+  if (!teamIdStr) {
+    return res.render("leagues.html", {
+      team_id: "",
+      leagues: [],
+      error: null,
+      request: buildRequestContext(req),
+    });
+  }
+
+  try {
+    const teamId = parseInt(teamIdStr, 10);
+    const leagues = await buildLeagueComparisons(teamId);
+    res.cookie(TEAM_COOKIE, String(teamId), {
+      maxAge: TEAM_COOKIE_MAX_AGE_MS,
+      sameSite: "lax",
+      httpOnly: false,
+    });
+    res.render("leagues.html", {
+      team_id: teamIdStr,
+      leagues,
+      error: null,
+      request: buildRequestContext(req),
+    });
+  } catch (error: any) {
+    res.render("leagues.html", {
+      team_id: teamIdStr,
+      leagues: [],
+      error: error?.message || "Could not load your leagues right now.",
+      request: buildRequestContext(req),
+    });
+  }
+});
+
+app.get("/api/leagues", async (req: Request, res: Response) => {
+  const teamId =
+    parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) {
+    return res.status(400).json({ error: "Provide a valid team_id (FPL Team ID)." });
+  }
+  try {
+    const leagues = await buildLeagueComparisons(teamId);
+    res.json({ version: LEAGUE_SERVICE_VERSION, team_id: teamId, leagues });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Could not load leagues" });
   }
 });
 

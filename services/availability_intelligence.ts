@@ -353,6 +353,12 @@ export function parsePressConferenceNotesOffline(
   // Patterns for availability classification
   const ruledOutRegex =
     /\b(will miss|ruled out|out for|sidelined|won'?t feature|will not feature|won'?t play|will not play|definitely out|unavailable|not available|broken|acl|hamstring tear|surgery|out of contention)\b/i;
+  // Negated availability ("will not be available", "hasn't trained") has to be
+  // caught before the positive keyword match, or the quote reads as good news.
+  const negatedOutRegex =
+    /\b(not|isn'?t|aren'?t|won'?t|will not|wouldn'?t|doesn'?t|didn'?t|did not)\s+(be\s+|been\s+|playing\s+|play\s+)?(available|fit|playing|play|feature|featured|involved|in the squad)\b/i;
+  const negatedTrainingRegex =
+    /\b(has not|hasn'?t|had not|hadn'?t|did not|didn'?t|not)\s+(trained|training)\b/i;
   const highDoubtRegex =
     /\b(major doubt|huge doubt|very doubtful|unlikely to play|unlikely to feature|struggling to be fit|not looking good|unlikely)\b/i;
   const fiftyFiftyRegex =
@@ -392,10 +398,14 @@ export function parsePressConferenceNotesOffline(
     let confidence = 0.5;
 
     // Prioritized classification
-    if (ruledOutRegex.test(combinedQuote)) {
+    if (ruledOutRegex.test(combinedQuote) || negatedOutRegex.test(combinedQuote)) {
       status = "RULED_OUT";
       prob = 0.0;
       confidence = 0.95;
+    } else if (negatedTrainingRegex.test(combinedQuote)) {
+      status = "HIGH_DOUBT";
+      prob = 0.25;
+      confidence = 0.8;
     } else if (highDoubtRegex.test(combinedQuote)) {
       status = "HIGH_DOUBT";
       prob = 0.25;
