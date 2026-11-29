@@ -93,6 +93,13 @@ import {
   type PlayerLookup,
 } from "./services/rival_service";
 import {
+  CATCHUP_SERVICE_VERSION,
+  catchUpPlan,
+  rankDifferentials,
+  remainingFixturesByTeam,
+  type FormPlayer,
+} from "./services/catchup_service";
+import {
   LIVE_SERVICE_VERSION,
   elementsStillToPlay,
   scoreLiveSquad,
@@ -1990,6 +1997,150 @@ app.get("/api/live", async (req: Request, res: Response) => {
     res.json({ version: LIVE_SERVICE_VERSION, ...view });
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Could not load live scores" });
+  }
+});
+
+// ============================================================================
+// CATCH-UP PLANNER - how to close the gap on the leader (public data)
+// ============================================================================
+
+function nextUnfinishedGameweek(events: Array<Record<string, any>>): number {
+  const unfinished = (events || [])
+    .filter((event) => event?.finished !== true)
+    .map((event) => Number(event.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  return unfinished.length > 0 ? Math.min(...unfinished) : liveGameweek(events) + 1;
+}
+
+function formPlayersFromBootstrap(bootstrap: Record<string, any>): FormPlayer[] {
+  const teamNames = new Map<number, string>();
+  for (const team of (bootstrap as any).teams || []) {
+    teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
+  }
+  const positionNames: Record<number, string> = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
+  return ((bootstrap as any).players || []).map((player: any) => ({
+    element: Number(player.id),
+    name: String(player.web_name || `Player ${player.id}`),
+    position: positionNames[Number(player.element_type)] || "?",
+    team: Number(player.team),
+    owned: Number(player.selected_by_percent) || 0,
+    pointsPerGame: Number(player.points_per_game) || 0,
+    form: Number(player.form) || 0,
+    status: String(player.status || "a"),
+    chanceOfPlaying:
+      player.chance_of_playing_next_round === null || player.chance_of_playing_next_round === undefined
+        ? null
+        : Number(player.chance_of_playing_next_round),
+    minutes: Number(player.minutes) || 0,
+  }));
+}
+
+async function buildCatchUpView(teamId: number) {
+  const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+  const startGameweek = nextUnfinishedGameweek(bootstrap.events);
+  const gameweeksRemaining = (bootstrap.events || []).filter((event: any) => Number(event.id) >= startGameweek)
+    .length;
+  const loads = remainingFixturesByTeam(fixtures, startGameweek);
+  const players = formPlayersFromBootstrap(bootstrap);
+  const teamNames = new Map<number, string>();
+  for (const team of (bootstrap as any).teams || []) {
+    teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
+  }
+
+  const leagues = await fetchEntryLeagues(teamId);
+  const classic = (Array.isArray(leagues.classic) ? leagues.classic : []).filter((league: any) =>
+    isMiniLeague(league)
+  );
+
+  const plans: Array<Record<string, any>> = [];
+  for (const league of classic.slice(0, 4)) {
+    const leagueId = Number(league.id);
+    const rows = await fetchClassicLeagueStandings(leagueId, {
+      entryId: teamId,
+      entryRank: league.entry_rank ?? null,
+    });
+    const myIndex = rows.findIndex((row) => Number(row.entry) === teamId);
+    if (myIndex < 0) continue;
+
+    const me = rows[myIndex];
+    const leader = rows[0];
+    const gap = Number(leader?.total || 0) - Number(me?.total || 0);
+    const plan = catchUpPlan(gap, gameweeksRemaining);
+
+    const rivalsToCheck = rows.slice(0, Math.min(3, rows.length));
+    const owned = new Set<number>();
+    for (const rival of rivalsToCheck) {
+      const picks = await picksForGameweek(Number(rival.entry), startGameweek - 1);
+      for (const pick of picks) owned.add(Number(pick.element));
+    }
+
+    const differentials = rankDifferentials(players, loads, gameweeksRemaining, {
+      limit: 8,
+      exclude: owned,
+    }).map((player) => ({ ...player, team_name: teamNames.get(player.team) || "" }));
+
+    plans.push({
+      league_id: leagueId,
+      name: String(league.name || ""),
+      rank: Number(me.rank) || null,
+      rank_count: Number(league.rank_count) || rows.length,
+      my_total: Number(me.total) || 0,
+      leader_name: String(leader?.entry_name || ""),
+      leader_total: Number(leader?.total) || 0,
+      gap,
+      plan,
+      differentials,
+    });
+  }
+
+  return {
+    start_gameweek: startGameweek,
+    gameweeks_remaining: gameweeksRemaining,
+    plans: plans.sort((a, b) => a.gap - b.gap),
+  };
+}
+
+app.get("/catchup", async (req: Request, res: Response) => {
+  const teamIdStr =
+    typeof req.query.team_id === "string" && req.query.team_id.trim()
+      ? req.query.team_id.trim()
+      : String(res.locals.team_id || "");
+  const teamId = parseTeamId(teamIdStr);
+
+  if (!teamId) {
+    return res.render("catchup.html", {
+      team_id: teamIdStr,
+      error: null,
+      start_gameweek: null,
+      gameweeks_remaining: 0,
+      plans: [],
+      request: buildRequestContext(req),
+    });
+  }
+
+  try {
+    const view = await buildCatchUpView(teamId);
+    res.render("catchup.html", { team_id: teamIdStr, error: null, ...view, request: buildRequestContext(req) });
+  } catch (error: any) {
+    res.render("catchup.html", {
+      team_id: teamIdStr,
+      error: error?.message || "Could not build a catch-up plan right now.",
+      start_gameweek: null,
+      gameweeks_remaining: 0,
+      plans: [],
+      request: buildRequestContext(req),
+    });
+  }
+});
+
+app.get("/api/catchup", async (req: Request, res: Response) => {
+  const teamId = parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) return res.status(400).json({ error: "Provide a valid team_id (FPL Team ID)." });
+  try {
+    const view = await buildCatchUpView(teamId);
+    res.json({ version: CATCHUP_SERVICE_VERSION, ...view });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Could not build a catch-up plan" });
   }
 });
 

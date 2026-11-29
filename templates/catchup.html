@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Catch-up · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">CATCH-UP PLANNER</div>
+          <h1>Closing the gap</h1>
+          <p class="page-intro">
+            {% if gameweeks_remaining %}
+              {{ gameweeks_remaining }} gameweeks left. For each league: what the gap costs per week, and the low-owned players most likely to get those points.
+            {% else %}
+              Enter your team to see how far you are from the top of each league.
+            {% endif %}
+          </p>
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="status-panel error-panel" role="alert"><strong>Planner unavailable</strong><p>{{ error }}</p></section>
+      {% endif %}
+
+      {% if not team_id %}
+        <section class="chip-panel">
+          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+        </section>
+      {% endif %}
+
+      {% for plan in plans %}
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div>
+              <div class="eyebrow">MINI-LEAGUE</div>
+              <h2>{{ plan.name }}</h2>
+            </div>
+            <span class="chip-basis">{{ plan.plan.verdict }}</span>
+          </div>
+          <p class="chip-intro">
+            {% if plan.gap > 0 %}
+              You are {{ plan.gap }} behind {{ plan.leader_name }} ({{ plan.leader_total }} to {{ plan.my_total }}).
+              That is {{ plan.plan.perGameweek }} points per gameweek over {{ plan.plan.gameweeksRemaining }} gameweeks.
+            {% else %}
+              You are top of this league by {{ -plan.gap }} points. Nothing to chase.
+            {% endif %}
+          </p>
+
+          {% if plan.gap > 0 %}
+            <h3 class="split-title">Differentials worth it, nobody above you owns them</h3>
+            <div class="league-rows">
+              <div class="league-row league-head"><span>Pos</span><span>Player</span><span>Team</span><span>Owned</span><span>xP</span><span>Fix</span></div>
+              {% for player in plan.differentials %}
+                <div class="league-row">
+                  <span>{{ player.position }}</span>
+                  <span>{{ player.name }}</span>
+                  <span>{{ player.team_name }}</span>
+                  <span>{{ player.owned }}%</span>
+                  <span>{{ player.expectedPoints }}</span>
+                  <span>{{ player.fixtureFactor }}</span>
+                </div>
+              {% endfor %}
+            </div>
+            <p class="muted">xP is our estimate for the rest of the season from points per game, form and fixtures. It is a shortlist to think about, not a promise.</p>
+          {% endif %}
+        </section>
+      {% endfor %}
+
+      <p class="page-footer-note">
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Your leagues</a>
+      </p>
+    </main>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>
