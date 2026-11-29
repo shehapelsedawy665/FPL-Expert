@@ -78,6 +78,8 @@ export interface Strategy {
   /** Earliest gameweek the wildcard rule may fire. */
   wildcardEarliestGw?: number | null;
   fixedFormation?: [number, number, number] | null;
+  /** Ignore players whose prior start share is below this when picking a squad. */
+  minPriorStartShare?: number | null;
   tripleCaptainGw?: number | null;
   tripleCaptainThreshold?: number | null;
   benchBoostGw?: number | null;
@@ -404,7 +406,7 @@ function per90ExpectedFor(dataset: Dataset, gw: number, cutoffGw: number = gw): 
   return out;
 }
 
-function blendExpected(
+export function blendExpected(
   dataset: Dataset,
   gw: number,
   weightPer90: number,
@@ -458,11 +460,28 @@ function bestXi(
   return { xi: best, value: bestValue };
 }
 
+let MIN_PRIOR_START_SHARE = 0;
+
+/**
+ * A player who barely started last season is not a pick, however cheap he is:
+ * without this the squad builder happily fills the bench, and sometimes the XI,
+ * with fringe players who score nothing.
+ */
+function isSelectable(dataset: Dataset, id: number): boolean {
+  if (MIN_PRIOR_START_SHARE <= 0) return true;
+  const prior = dataset.priors.get(id);
+  if (!prior) return true;
+  return prior.startShare >= MIN_PRIOR_START_SHARE;
+}
+
 function buildInitialSquad(dataset: Dataset, expected: Map<number, number>, positionOf: Map<number, number>): number[] {
   const priceOf = (id: number) => dataset.players.get(id)?.price || 45;
   const clubOf = (id: number) => dataset.players.get(id)?.team || 0;
   const byPosition: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
-  for (const [id, info] of dataset.players) byPosition[info.position].push(id);
+  for (const [id, info] of dataset.players) {
+    if (!isSelectable(dataset, id)) continue;
+    byPosition[info.position].push(id);
+  }
   for (const position of [1, 2, 3, 4]) byPosition[position].sort((a, b) => priceOf(a) - priceOf(b));
 
   const squad: number[] = [];
@@ -520,7 +539,7 @@ function buildInitialSquad(dataset: Dataset, expected: Map<number, number>, posi
       const position = positionOf.get(sell) || 3;
       const options = pool[position].filter((id) => !candidate.includes(id));
       if (options.length === 0) continue;
-      const buy = options[Math.floor(Math.random() * options.length)];
+      const buy = options[Math.floor(RNG() * options.length)];
       const price = totalPrice(candidate);
       if (price - priceOf(sell) + priceOf(buy) > BUDGET) continue;
       if (candidate.filter((id) => id !== sell && clubOf(id) === clubOf(buy)).length >= 3) continue;
@@ -668,6 +687,7 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
   const valueAt = (gw: number): Map<number, number> => (horizon === 1 ? expectedFor(gw) : horizonMap(gw));
 
   FIXED_FORMATION = strategy.fixedFormation ?? null;
+  MIN_PRIOR_START_SHARE = strategy.minPriorStartShare ?? 0;
   const opening = valueAt(1);
   let squad = buildInitialSquad(dataset, opening, positionOf);
 
@@ -763,6 +783,7 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         const position = positionOf.get(sell) || 3;
         for (const [buy, info] of dataset.players) {
           if (info.position !== position || squad.includes(buy)) continue;
+          if (!isSelectable(dataset, buy)) continue;
           if (budget - priceOf(sell) + priceOf(buy) > BUDGET) continue;
           if (squad.filter((id) => id !== sell && clubOf(id) === clubOf(buy)).length >= 3) continue;
           const trial = squad.map((id) => (id === sell ? buy : id));

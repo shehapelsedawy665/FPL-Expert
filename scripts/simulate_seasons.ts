@@ -23,7 +23,7 @@
 
 import * as fs from "node:fs";
 import { bandPrior, PriorRates, seasonPrior } from "../services/xp_engine";
-import { Dataset, PlayerInfo, setSeasonWindow, setSeed, simulateSeason, Strategy } from "./simulate_v4";
+import { blendExpected, Dataset, PlayerInfo, setSeasonWindow, setSeed, simulateSeason, Strategy } from "./simulate_v4";
 
 const DATA_ROOT = "/tmp/fpl_seasons";
 
@@ -84,13 +84,24 @@ function num(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Aggregated season totals per player, used as the prior for the next season. */
-function seasonTotals(rows: Array<Record<string, string>>): Map<number, Record<string, number>> {
-  const totals = new Map<number, Record<string, number>>();
+/**
+ * Aggregated season totals per player, used as the prior for the next season.
+ *
+ * The dataset's element ids are per season, so a player has a different id each
+ * year: the totals are keyed by FPL's permanent player code instead, which is
+ * the only stable identifier across seasons.
+ */
+function seasonTotals(
+  rows: Array<Record<string, string>>,
+  codeById: Map<number, string>
+): Map<string, Record<string, number>> {
+  const totals = new Map<string, Record<string, number>>();
   for (const row of rows) {
     const id = Number(row.element);
     if (!id) continue;
-    const entry = totals.get(id) || {
+    const code = codeById.get(id);
+    if (!code) continue;
+    const entry = totals.get(code) || {
       minutes: 0,
       starts: 0,
       xg: 0,
@@ -113,9 +124,20 @@ function seasonTotals(rows: Array<Record<string, string>>): Map<number, Record<s
     entry.goals += num(row.goals_scored);
     entry.assists += num(row.assists);
     if (minutes > 0) entry.matches += 1;
-    totals.set(id, entry);
+    totals.set(code, entry);
   }
   return totals;
+}
+
+/** players_raw id -> permanent player code, for one season. */
+function codesById(season: string): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const row of parseCsv(`${DATA_ROOT}/${season}/players_raw.csv`)) {
+    const id = Number(row.id);
+    const code = row.code;
+    if (id && code) map.set(id, code);
+  }
+  return map;
 }
 
 function loadSeason(season: string, previousSeason: string | null): Dataset {
@@ -176,10 +198,13 @@ function loadSeason(season: string, previousSeason: string | null): Dataset {
     if (player && price > 0) player.price = Math.round(price);
   }
 
-  const priorTotals = previousSeason ? seasonTotals(parseCsv(`${DATA_ROOT}/${previousSeason}/merged_gw.csv`)) : new Map();
+  const priorTotals = previousSeason
+    ? seasonTotals(parseCsv(`${DATA_ROOT}/${previousSeason}/merged_gw.csv`), codesById(previousSeason))
+    : new Map<string, Record<string, number>>();
+  const currentCodes = codesById(season);
   const priors = new Map<number, PriorRates>();
   for (const [id, player] of players) {
-    const totals = priorTotals.get(id);
+    const totals = priorTotals.get(currentCodes.get(id) || "");
     if (!totals || totals.minutes < 90) {
       priors.set(id, bandPrior(player.position, player.price));
       continue;
@@ -194,7 +219,9 @@ function loadSeason(season: string, previousSeason: string | null): Dataset {
         saves: totals.saves,
         starts: totals.starts,
         dc: 0,
-        matches: Math.min(38, totals.matches),
+        // Same convention as the live cache the 2026 numbers used: nineties
+        // played, so the prior is directly comparable across seasons.
+        matches: Math.min(38, Math.round(totals.minutes / 90)),
       })
     );
   }
@@ -303,6 +330,58 @@ async function main() {
     "2021-22": "2020-21",
   };
 
+  if (process.argv.includes("--leakcheck")) {
+    // Same point-in-time check as the live run, repeated on each completed
+    // season: the projection used before gameweek g must be identical whether or
+    // not the results of g and later are in the data. A positive control reads
+    // the future on purpose to prove the comparison can see a leak.
+    const perSeason: Array<Record<string, any>> = [];
+    for (const season of seasons) {
+      const dataset = loadSeason(season, previous[season] || null);
+      const lastGw = Math.max(...[...dataset.live.keys()]);
+      setSeasonWindow(lastGw, [1, 2, 3, 4, 5, 6], Array.from({ length: lastGw - 6 }, (_u, index) => index + 7));
+      const truncate = (cutoff: number): Dataset => {
+        const history = new Map<number, Array<Record<string, any>>>();
+        for (const [id, rows] of dataset.history) {
+          history.set(
+            id,
+            rows.filter((row) => Number(row.round) > 0 && Number(row.round) < cutoff)
+          );
+        }
+        return {
+          players: dataset.players,
+          priors: dataset.priors,
+          fixturesByTeamGw: dataset.fixturesByTeamGw,
+          live: dataset.live,
+          history,
+        };
+      };
+      const checks: Array<Record<string, any>> = [];
+      for (let gw = 1; gw <= lastGw; gw += 1) {
+        const shipped = blendExpected(dataset, gw, 0.7, false);
+        const pointInTime = blendExpected(truncate(gw), gw, 0.7, false);
+        let maxDiff = 0;
+        for (const [id, value] of shipped) {
+          maxDiff = Math.max(maxDiff, Math.abs(value - (pointInTime.get(id) ?? 0)));
+        }
+        checks.push({ gw, maxDifference: Math.round(maxDiff * 1e6) / 1e6, identical: maxDiff < 1e-9 });
+      }
+      const leaked = blendExpected(dataset, 8, 0.7, false, 12);
+      const honest = blendExpected(dataset, 8, 0.7, false, 8);
+      let controlDiff = 0;
+      for (const [id, value] of leaked) controlDiff = Math.max(controlDiff, Math.abs(value - (honest.get(id) ?? 0)));
+      perSeason.push({
+        season,
+        gameweeks: checks.length,
+        worstDifference: Math.max(...checks.map((check) => check.maxDifference)),
+        allIdentical: checks.every((check) => check.identical),
+        positiveControlMaxDifference: Math.round(controlDiff * 1e6) / 1e6,
+      });
+    }
+    console.log(JSON.stringify({ mode: "leakcheck", seasons: perSeason }, null, 2));
+    return;
+  }
+
   const output: Array<Record<string, any>> = [];
   for (const season of seasons) {
     const dataset = loadSeason(season, previous[season] || null);
@@ -311,7 +390,7 @@ async function main() {
     // reported separately as fully out of sample.
     setSeasonWindow(lastGw, [1, 2, 3, 4, 5, 6], Array.from({ length: lastGw - 6 }, (_u, index) => index + 7));
 
-    const base: Strategy = { weightPer90: 0.7 };
+    const base: Strategy = { weightPer90: 0.7, minPriorStartShare: 0.2 };
     const rules: Strategy = {
       ...base,
       tripleCaptainThreshold: 9,
@@ -328,7 +407,15 @@ async function main() {
       { label: "chips, wildcard fixed GW8", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 8 } },
     ];
 
-    const results = variants.map((variant) => {
+    // Variants can be run in separate processes (one per core) so a season
+    // finishes inside a short-lived shell; --variant selects one by label.
+    const onlyVariant = process.argv.includes("--variant")
+      ? process.argv[process.argv.indexOf("--variant") + 1]
+      : null;
+    const selected = onlyVariant
+      ? variants.filter((variant) => variant.label.includes(onlyVariant))
+      : variants;
+    const results = selected.map((variant) => {
       const runs = Array.from({ length: seeds }, (_unused, index) => {
         setSeed(index + 1);
         return simulateSeason(dataset, variant.strategy, variant.label);
@@ -343,15 +430,15 @@ async function main() {
         firstSix: Math.round(mean(runs.map((run) => run.trainPoints)) * 10) / 10,
         rest: Math.round(mean(runs.map((run) => run.holdoutPoints)) * 10) / 10,
         chips: runs[0].chipsUsed.map((chip) => `${chip.chip}@${chip.gw}`),
+        oracle: Math.round(mean(runs.map((run) => run.oracleTotal))),
+        openingSpend: Math.round(runs[0].initialSquad.reduce((sum, name) => {
+          const match = /\(([\d.]+)m\)$/.exec(name);
+          return sum + (match ? parseFloat(match[1]) : 0);
+        }, 0) * 10) / 10,
+        openingSquad: runs[0].initialSquad,
       };
     });
 
-    if (process.argv.includes("--debug")) {
-      const first = simulateSeason(dataset, { weightPer90: 0.7 }, "debug");
-      console.error("initial squad:", first.initialSquad.join(", "));
-      console.error("rows:", first.rows.map((row) => `${row.gw}:${row.points}`).join(" "));
-      console.error("transfers:", first.transfers.length);
-    }
     const template = templateSeason(season);
     output.push({
       season,

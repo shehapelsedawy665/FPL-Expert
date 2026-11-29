@@ -306,13 +306,22 @@ export function seasonPrior(
   const fallback = bandPrior(position, priceTenths);
   if (!lastSeason || lastSeason.minutes < 450) return fallback;
   const nineties = lastSeason.minutes / 90;
-  const startShare = lastSeason.matches > 0 ? clamp(lastSeason.starts / lastSeason.matches, 0.05, 1) : fallback.startShare;
+  // A rate from a handful of minutes is not a rate. Shrink last season's numbers
+  // toward the price-band prior by how much evidence there is, otherwise a
+  // fringe player with three good cameos looks like a starter and the squad
+  // builder fills up on players who never play.
+  const reliability = clamp(lastSeason.minutes / 900, 0, 1);
+  const blend = (observed: number, prior: number): number => reliability * observed + (1 - reliability) * prior;
+  const startShare = blend(
+    lastSeason.matches > 0 ? clamp(lastSeason.starts / lastSeason.matches, 0.05, 1) : fallback.startShare,
+    fallback.startShare
+  );
   return {
-    xg90: lastSeason.xg / Math.max(nineties, 1),
-    xa90: lastSeason.xa / Math.max(nineties, 1),
+    xg90: blend(lastSeason.xg / Math.max(nineties, 1), fallback.xg90),
+    xa90: blend(lastSeason.xa / Math.max(nineties, 1), fallback.xa90),
     startShare,
-    bonus90: lastSeason.bonus / Math.max(nineties, 1),
-    saves90: lastSeason.saves / Math.max(nineties, 1),
-    dc90: lastSeason.dc / Math.max(nineties, 1),
+    bonus90: blend(lastSeason.bonus / Math.max(nineties, 1), fallback.bonus90),
+    saves90: blend(lastSeason.saves / Math.max(nineties, 1), fallback.saves90),
+    dc90: blend(lastSeason.dc / Math.max(nineties, 1), fallback.dc90),
   };
 }
