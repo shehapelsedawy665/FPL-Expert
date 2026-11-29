@@ -23,7 +23,17 @@
 
 import * as fs from "node:fs";
 import { bandPrior, PriorRates, seasonPrior } from "../services/xp_engine";
-import { blendExpected, Dataset, PlayerInfo, setSeasonWindow, setSeed, simulateSeason, Strategy } from "./simulate_v4";
+import {
+  blendExpected,
+  Dataset,
+  PlayerInfo,
+  setExpectedOverride,
+  setSeasonWindow,
+  shippedExpected,
+  setSeed,
+  simulateSeason,
+  Strategy,
+} from "./simulate_v4";
 
 export const DATA_ROOT = "/tmp/fpl_seasons";
 
@@ -196,6 +206,18 @@ export function loadSeason(season: string, previousSeason: string | null): Datas
       yellow_cards: num(row.yellow_cards),
       red_cards: num(row.red_cards),
       total_points: num(row.total_points),
+      // Crowd and FPL-signal columns. They are lagged like everything else: a
+      // gameweek's own values are never read by the model that predicts it.
+      xP: num(row.xP),
+      ict_index: num(row.ict_index),
+      threat: num(row.threat),
+      creativity: num(row.creativity),
+      influence: num(row.influence),
+      bps: num(row.bps),
+      expected_goals_conceded: num(row.expected_goals_conceded),
+      selected: num(row.selected),
+      value: num(row.value),
+      transfers_balance: num(row.transfers_balance),
     };
     history.set(id, [...(history.get(id) || []), sample]);
     if (!live.has(gw)) live.set(gw, new Map());
@@ -456,6 +478,23 @@ async function main() {
     // The rules were frozen on a different season, so everything after GW6 is
     // reported separately as fully out of sample.
     setSeasonWindow(lastGw, [1, 2, 3, 4, 5, 6], Array.from({ length: lastGw - 6 }, (_u, index) => index + 7));
+
+    // Optional: replace the projection with a fitted feature model, trained on
+    // seasons other than this one. Imported lazily because the study module
+    // imports this one.
+    const modelPath = process.argv.includes("--features")
+      ? process.argv[process.argv.indexOf("--features") + 1]
+      : null;
+    if (modelPath) {
+      const saved = JSON.parse(fs.readFileSync(modelPath, "utf8"));
+      const { expectedFromModel, teamFormOf } = await import("./feature_study");
+      const models = new Map<number, any>();
+      for (const [position, model] of Object.entries(saved.models)) models.set(Number(position), model);
+      const form = teamFormOf(season);
+      setExpectedOverride((current, gw) =>
+        expectedFromModel(current, gw, models, form, (datasetForGw, targetGw) => shippedExpected(datasetForGw, targetGw, 0.7))
+      );
+    }
 
     const base: Strategy = { weightPer90: 0.7, minPriorStartShare: 0.2 };
     const rules: Strategy = {

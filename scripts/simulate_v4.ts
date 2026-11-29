@@ -406,7 +406,41 @@ function per90ExpectedFor(dataset: Dataset, gw: number, cutoffGw: number = gw): 
   return out;
 }
 
+/**
+ * An alternative projection, for evaluating a fitted model through the whole
+ * manager simulation rather than per player. It is only consulted when the
+ * caller asks for the honest cutoff, because the override builds its own
+ * features from data before the gameweek.
+ */
+let EXPECTED_OVERRIDE: ((dataset: Dataset, gw: number) => Map<number, number>) | null = null;
+
+export function setExpectedOverride(fn: ((dataset: Dataset, gw: number) => Map<number, number>) | null): void {
+  EXPECTED_OVERRIDE = fn;
+}
+
+/** The projection as shipped, with no override in the way. */
+export function shippedExpected(
+  dataset: Dataset,
+  gw: number,
+  weightPer90: number,
+  splitByPosition = false,
+  cutoffGw: number = gw
+): Map<number, number> {
+  return baseExpected(dataset, gw, weightPer90, splitByPosition, cutoffGw);
+}
+
 export function blendExpected(
+  dataset: Dataset,
+  gw: number,
+  weightPer90: number,
+  splitByPosition: boolean,
+  cutoffGw: number = gw
+): Map<number, number> {
+  if (EXPECTED_OVERRIDE && cutoffGw === gw) return EXPECTED_OVERRIDE(dataset, gw);
+  return baseExpected(dataset, gw, weightPer90, splitByPosition, cutoffGw);
+}
+
+function baseExpected(
   dataset: Dataset,
   gw: number,
   weightPer90: number,

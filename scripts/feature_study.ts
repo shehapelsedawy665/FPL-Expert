@@ -45,6 +45,14 @@ const FEATURES = [
   "ownershipChange3",
   "priorXg90",
   "priorStartShare",
+  "fplExpectedPoints5",
+  "ict90_5",
+  "threat90_5",
+  "creativity90_5",
+  "influence90_5",
+  "bps90_5",
+  "expectedConceded90_5",
+  "netTransfers3",
 ] as const;
 
 type FeatureName = (typeof FEATURES)[number];
@@ -119,79 +127,125 @@ function teamForm(season: string): Map<string, { gf: number; ga: number }> {
   return out;
 }
 
-function buildSamples(season: string): Sample[] {
+/** Feature vector for one player before gameweek `gw`. No target, no future. */
+function featuresFor(
+  dataset: Dataset,
+  id: number,
+  player: { name: string; position: number; team: number; price: number },
+  gw: number,
+  form: Map<string, { gf: number; ga: number }>
+): Record<FeatureName, number> | null {
+  const rows = (dataset.history.get(id) || []).slice().sort((a, b) => Number(a.round) - Number(b.round));
+  const before = rows.filter((row) => Number(row.round) < gw);
+  const last5 = before.slice(-5);
+  const last3 = before.slice(-3);
+  if (last5.length < 3) return null;
+  const minutes5 = mean(last5.map((row) => Number(row.minutes)));
+  if (minutes5 < 45) return null;
+  const nineties5 = Math.max(1, last5.reduce((sum, row) => sum + Number(row.minutes), 0) / 90);
+
+  let goalsFor = 0;
+  let goalsAgainst = 0;
+  let teamGames = 0;
+  for (let previous = 1; previous < gw; previous += 1) {
+    const entry = form.get(`${player.team}-${previous}`);
+    if (!entry) continue;
+    goalsFor += entry.gf;
+    goalsAgainst += entry.ga;
+    teamGames += 1;
+  }
+  const fixtures = dataset.fixturesByTeamGw.get(`${player.team}-${gw}`) || [];
+  const fixtureDifficulty = fixtures.length === 0 ? 3 : mean(fixtures.map((fixture) => fixture.difficulty));
+  const home = fixtures.length === 0 ? 0 : (fixtures[0].is_home ? 1 : 0);
+  const priceChange3 = last3.length >= 2 ? Number(last3[last3.length - 1].value ?? 0) - Number(last3[0].value ?? 0) : 0;
+  const ownershipChange3 =
+    last3.length >= 2 ? Number(last3[last3.length - 1].selected ?? 0) - Number(last3[0].selected ?? 0) : 0;
+  const prior = dataset.priors.get(id);
+
+  return {
+    minutes5,
+    startShare5: mean(last5.map((row) => (Number(row.minutes) >= 60 ? 1 : 0))),
+    pointsPerGame5: mean(last5.map((row) => Number(row.total_points))),
+    pointsPer90_5: last5.reduce((sum, row) => sum + Number(row.total_points), 0) / nineties5,
+    xgi90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals) + Number(row.expected_assists), 0) / nineties5,
+    xg90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals), 0) / nineties5,
+    xa90_5: last5.reduce((sum, row) => sum + Number(row.expected_assists), 0) / nineties5,
+    bonus90_5: last5.reduce((sum, row) => sum + Number(row.bonus), 0) / nineties5,
+    saves90_5: last5.reduce((sum, row) => sum + Number(row.saves), 0) / nineties5,
+    cleanSheets90_5: last5.reduce((sum, row) => sum + Number(row.clean_sheets), 0) / nineties5,
+    teamGoalsFor90: teamGames === 0 ? 1.4 : goalsFor / teamGames,
+    teamGoalsAgainst90: teamGames === 0 ? 1.4 : goalsAgainst / teamGames,
+    fixtureDifficulty,
+    home,
+    price: player.price,
+    priceChange3,
+    ownership: Number(last5[last5.length - 1].selected ?? 0),
+    ownershipChange3,
+    priorXg90: prior?.xg90 ?? 0,
+    priorStartShare: prior?.startShare ?? 0,
+    fplExpectedPoints5: mean(last5.map((row) => Number(row.xP ?? 0))),
+    ict90_5: last5.reduce((sum, row) => sum + Number(row.ict_index ?? 0), 0) / nineties5,
+    threat90_5: last5.reduce((sum, row) => sum + Number(row.threat ?? 0), 0) / nineties5,
+    creativity90_5: last5.reduce((sum, row) => sum + Number(row.creativity ?? 0), 0) / nineties5,
+    influence90_5: last5.reduce((sum, row) => sum + Number(row.influence ?? 0), 0) / nineties5,
+    bps90_5: last5.reduce((sum, row) => sum + Number(row.bps ?? 0), 0) / nineties5,
+    expectedConceded90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals_conceded ?? 0), 0) / nineties5,
+    netTransfers3:
+      last3.length >= 2
+        ? (Number(last3[last3.length - 1].transfers_balance ?? 0) - Number(last3[0].transfers_balance ?? 0)) / 1000
+        : 0,
+  };
+}
+
+export function buildSamples(season: string): Sample[] {
   const dataset = loadSeason(season, PREVIOUS[season] || null);
   const lastGw = Math.max(...[...dataset.live.keys()]);
   const form = teamForm(season);
   const samples: Sample[] = [];
-
   for (const [id, player] of dataset.players) {
-    const rows = (dataset.history.get(id) || []).slice().sort((a, b) => Number(a.round) - Number(b.round));
     for (let gw = 6; gw <= lastGw; gw += 1) {
-      const before = rows.filter((row) => Number(row.round) < gw);
-      const last5 = before.slice(-5);
-      const last3 = before.slice(-3);
-      if (last5.length < 3) continue;
-      const minutes5 = mean(last5.map((row) => Number(row.minutes)));
-      if (minutes5 < 45) continue;
-      const nineties5 = Math.max(1, last5.reduce((sum, row) => sum + Number(row.minutes), 0) / 90);
+      const features = featuresFor(dataset, id, player, gw, form);
+      if (!features) continue;
       const actual = dataset.live.get(gw)?.get(id);
       if (!actual) continue;
-
-      // Team form before the gameweek, and the fixture the player faces in it.
-      let goalsFor = 0;
-      let goalsAgainst = 0;
-      let teamGames = 0;
-      for (let previous = 1; previous < gw; previous += 1) {
-        const entry = form.get(`${player.team}-${previous}`);
-        if (!entry) continue;
-        goalsFor += entry.gf;
-        goalsAgainst += entry.ga;
-        teamGames += 1;
-      }
-      const fixtures = dataset.fixturesByTeamGw.get(`${player.team}-${gw}`) || [];
-      const fixtureDifficulty = fixtures.length === 0 ? 3 : mean(fixtures.map((fixture) => fixture.difficulty));
-      const home = fixtures.length === 0 ? 0 : (fixtures[0].is_home ? 1 : 0);
-      const priceChange3 = last3.length >= 2 ? Number(last3[last3.length - 1].value ?? 0) - Number(last3[0].value ?? 0) : 0;
-      const ownershipChange3 =
-        last3.length >= 2 ? Number(last3[last3.length - 1].selected ?? 0) - Number(last3[0].selected ?? 0) : 0;
-      const prior = dataset.priors.get(id);
-
-      samples.push({
-        season,
-        gw,
-        id,
-        position: player.position,
-        target: actual.points,
-        features: {
-          minutes5,
-          startShare5: mean(last5.map((row) => (Number(row.minutes) >= 60 ? 1 : 0))),
-          pointsPerGame5: mean(last5.map((row) => Number(row.total_points))),
-          pointsPer90_5: last5.reduce((sum, row) => sum + Number(row.total_points), 0) / nineties5,
-          xgi90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals) + Number(row.expected_assists), 0) / nineties5,
-          xg90_5: last5.reduce((sum, row) => sum + Number(row.expected_goals), 0) / nineties5,
-          xa90_5: last5.reduce((sum, row) => sum + Number(row.expected_assists), 0) / nineties5,
-          bonus90_5: last5.reduce((sum, row) => sum + Number(row.bonus), 0) / nineties5,
-          saves90_5: last5.reduce((sum, row) => sum + Number(row.saves), 0) / nineties5,
-          cleanSheets90_5: last5.reduce((sum, row) => sum + Number(row.clean_sheets), 0) / nineties5,
-          teamGoalsFor90: teamGames === 0 ? 1.4 : goalsFor / teamGames,
-          teamGoalsAgainst90: teamGames === 0 ? 1.4 : goalsAgainst / teamGames,
-          fixtureDifficulty,
-          home,
-          price: player.price,
-          priceChange3,
-          ownership: Number(last5[last5.length - 1].selected ?? 0),
-          ownershipChange3,
-          priorXg90: prior?.xg90 ?? 0,
-          priorStartShare: prior?.startShare ?? 0,
-        },
-      });
+      samples.push({ season, gw, id, position: player.position, target: actual.points, features });
     }
   }
   return samples;
 }
 
-interface Model {
+/** Expected points for every player before gameweek `gw`, from a fitted model. */
+export function expectedFromModel(
+  dataset: Dataset,
+  gw: number,
+  models: Map<number, Model>,
+  form: Map<string, { gf: number; ga: number }>,
+  fallback?: (dataset: Dataset, gw: number) => Map<number, number>
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const shipped = fallback ? fallback(dataset, gw) : null;
+  for (const [id, player] of dataset.players) {
+    const features = featuresFor(dataset, id, player, gw, form);
+    const model = models.get(player.position);
+    if (!features || !model) {
+      // No usable history yet (the opening gameweeks, or a player with no
+      // minutes): fall back to the shipped projection rather than calling every
+      // one of them worthless.
+      out.set(id, shipped ? shipped.get(id) || 0 : 0);
+      continue;
+    }
+    out.set(id, Math.max(0, predict(model, { season: "", gw, id, position: player.position, target: 0, features })));
+  }
+  return out;
+}
+
+export function teamFormOf(season: string): Map<string, { gf: number; ga: number }> {
+  return teamForm(season);
+}
+
+export { fitModel as fitFeatureModel, predict as predictFeaturePoints };
+
+export interface Model {
   weights: number[];
   mean: number[];
   sd: number[];
@@ -340,7 +394,11 @@ async function main() {
   console.log(JSON.stringify(results, null, 2));
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// Only run the study when this file is the entry point: the simulator imports
+// the fitting code, and an unguarded main would try to load argv as a season.
+if (process.argv[1] && process.argv[1].endsWith("feature_study.ts")) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
