@@ -2469,6 +2469,52 @@ app.get("/api/model-performance", (_req: Request, res: Response) => {
   }
 });
 
+app.get("/rankings", (req: Request, res: Response) => {
+  const snapshotPath = path.join(process.cwd(), "docs", "rankings.json");
+  let data: any = null;
+  try {
+    data = JSON.parse(fs.readFileSync(snapshotPath, "utf8"));
+  } catch {
+    data = null;
+  }
+  const tables = data
+    ? [
+        {
+          eyebrow: "VALUE",
+          title: "Points per million",
+          note: "Projected points divided by price. Cheap starters who actually play come top.",
+          rows: data.value,
+        },
+        {
+          eyebrow: "DIFFERENTIALS",
+          title: "Low-owned players with a real projection",
+          note: "Owned by under 10% of managers and projected 4 points or more.",
+          rows: data.differentials,
+        },
+        {
+          eyebrow: "PROJECTED",
+          title: "Highest projections this gameweek",
+          note: "The plain model output, before any squad rules.",
+          rows: data.projected,
+        },
+      ]
+    : [];
+  res.render("rankings.html", {
+    team_id: String(res.locals.team_id || ""),
+    data,
+    tables,
+    request: buildRequestContext(req),
+  });
+});
+
+app.get("/api/rankings", (_req: Request, res: Response) => {
+  try {
+    res.json(JSON.parse(fs.readFileSync(path.join(process.cwd(), "docs", "rankings.json"), "utf8")));
+  } catch {
+    res.status(404).json({ error: "No snapshot yet" });
+  }
+});
+
 // Catch-all route to home
 app.get("*", (_req: Request, res: Response) => {
   res.redirect("/");

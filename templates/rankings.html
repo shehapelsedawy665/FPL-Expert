@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ dir }}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Value, differentials and minutes reliability for the coming gameweek." />
+    <title>{{ t('rank.title', 'Rankings') }} · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">{{ t('rank.eyebrow', 'VALUE, DIFFERENTIALS, RELIABILITY') }}</div>
+          <h1>{{ t('rank.title', 'Rankings') }}</h1>
+          <p class="page-intro">
+            {{ t('rank.intro', 'Labels on top of the projection, not a second model: points per million, players the crowd has not picked, and how safe each man minutes are.') }}
+          </p>
+        </div>
+      </header>
+
+      {% if not data %}
+        <section class="status-panel">
+          <strong>{{ t('rank.missing', 'No snapshot yet') }}</strong>
+          <p>{{ t('rank.missing_hint', 'Run the rankings snapshot script, then reload this page.') }}</p>
+        </section>
+      {% else %}
+        <section class="status-panel">
+          <strong>{{ t('rank.gw_line', 'Built for gameweek') }} {{ data.prediction_gameweek }}</strong>
+          <p>
+            {{ data.players_considered }} {{ t('rank.considered', 'players with enough history') }} ·
+            {{ t('rank.reliable', 'reliable minutes') }}: {{ data.reliability_counts.reliable or 0 }} ·
+            {{ t('rank.uncertain', 'uncertain') }}: {{ data.reliability_counts.uncertain or 0 }} ·
+            {{ t('rank.insufficient', 'insufficient data') }}: {{ data.reliability_counts.insufficient or 0 }}
+          </p>
+        </section>
+
+        {% for table in tables %}
+          <section class="team-import-card">
+            <div class="eyebrow">{{ table.eyebrow }}</div>
+            <h2>{{ table.title }}</h2>
+            <p class="muted">{{ table.note }}</p>
+            <div class="table-wrap">
+              <table class="players-table">
+                <thead>
+                  <tr>
+                    <th>{{ t('rank.player', 'Player') }}</th>
+                    <th>{{ t('rank.position', 'Pos') }}</th>
+                    <th>{{ t('rank.team', 'Team') }}</th>
+                    <th>{{ t('rank.price', 'Price') }}</th>
+                    <th>{{ t('rank.xpts', 'Projected') }}</th>
+                    <th>{{ t('rank.value', 'Per million') }}</th>
+                    <th>{{ t('rank.ownership', 'Owned') }}</th>
+                    <th>{{ t('rank.reliability', 'Minutes') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in table.rows %}
+                    <tr>
+                      <td>{{ row.name }}</td>
+                      <td>{{ row.position }}</td>
+                      <td>{{ row.team }}</td>
+                      <td>{{ row.price }}m</td>
+                      <td>{{ row.xpts }}</td>
+                      <td>{{ row.value_per_million }}</td>
+                      <td>{{ row.ownership }}%</td>
+                      <td>{{ t('rank.' + row.reliability, row.reliability) }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        {% endfor %}
+
+        <section class="team-import-card">
+          <div class="eyebrow">{{ t('rank.how_eyebrow', 'HOW THESE ARE BUILT') }}</div>
+          <h2>{{ t('rank.how', 'What each label means') }}</h2>
+          <ul class="muted">
+            <li>{{ t('rank.how_value', 'Per million is projected points divided by price in millions, so cheap players who start and score rank high. It is not a recommendation on its own: a squad needs points, not efficiency.') }}</li>
+            <li>{{ t('rank.how_diff', 'A differential is a player owned by under 10% of managers with a projection of at least 4 points. He is where a mini-league can be won or lost, and also where a bad pick hurts least.') }}</li>
+            <li>{{ t('rank.how_rel', 'Minutes reliability comes from how often the player was picked in his last five games: reliable is 80% or more, uncertain is 40 to 80, insufficient is below 40.') }}</li>
+            <li>{{ t('rank.how_limit', 'Projections come from the model fitted on 2022-23 and 2023-24 and scaled by the official chance of playing. Nothing here is a guarantee, and a player ruled out after this snapshot was built will still appear.') }}</li>
+          </ul>
+        </section>
+      {% endif %}
+    </main>
+  </body>
+</html>
