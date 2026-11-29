@@ -599,7 +599,12 @@ async function main() {
   console.log(JSON.stringify({ seeds, seasons: output }, null, 2));
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// Only run when this file is the entry point: the test suite imports
+// templateFromRows from here, and an unguarded main would start a whole season
+// simulation during the import and look like a hung test runner.
+if (process.argv[1] && process.argv[1].endsWith("simulate_seasons.ts")) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
