@@ -85,3 +85,36 @@ for fixed-week timing, so they are not better - they are the same within noise,
 and they are the ones that ship because they are honest about what the manager
 can know. Chip timing swings totals by about 250 points, which is larger than
 every projection improvement measured here.
+
+## Availability, and everything tried around it (2026-27 work)
+
+The public history only records who actually played, so availability is measured
+from the last match a player has on record: minutes in it, and whether he got on
+the pitch at all. Fitted on 2022-23+2023-24 and measured on held-out 2024-25
+over 33 gameweeks, those two features take rank correlation from 0.325 to 0.362,
+mean absolute error from 2.13 to 2.11 and top-fifteen mean points from 4.97 to
+4.99. They ship in all three model files.
+
+Everything else tried in the same round, on the three prior seasons with three
+seeds, and rejected:
+
+| Change | Result |
+| --- | --- |
+| Squad repair: wildcard when three or more of the fifteen blanked | First version spent the wildcard at GW3 in 2022-23 and lost 122.6. Counting only the eleven makes it never fire, totals unchanged. Ships off. |
+| Gradient-boosted stumps (150 rounds, depth 1) vs the ridge | Rank correlation 0.339 vs 0.337, error 2.15 vs 2.11, top fifteen 4.73 vs 7.53. No gain. |
+| Interaction features (form x fixture, xGI x fixture, minutes x fixture, start share x home) | 0.359 vs 0.362 correlation, top fifteen 5.02 vs 4.99. Neutral, reverted. |
+| Captain must have played 45+ minutes last match | -9.3, -13.7, +12.0 by season. Mean -3.7. Off. |
+| Captain score plus weight times recent ceiling | -21.0 on 2024-25 at weight 1, -23.0 at weight 2. Off. |
+| Free-transfer gain bar raised from 0.5 to 1.5 | -52 on 2024-25, -77 on 2023-24. At 3.0, -148 and -331. Stays 0.5. |
+| Bank free transfers to 3 or 5 | No effect: the manager spends them the week he gets them. |
+| Wildcard not before GW6 | +84 (2023-24), +108 to +119 (2024-25), -173 (2022-23). Mean about +6 with that spread, so not shipped. |
+| Triple captain bar 9 to 7, bench boost 12 to 10 | +10.4, 0.0, -3.7. Mean +2.2, inside noise. |
+
+## The pace the target needs
+
+His 2026-27 total at GW11 is 638, which is 58.0 a gameweek. Beating it by 60
+points over eleven gameweeks means 698, or 63.5 a gameweek. The engine's three
+held-out seasons average 54.6, 52.0 and 56.8 a gameweek. Every full season
+measured here is below the pace the target asks for, so the remaining headroom
+is in the projection itself and in the captaincy decision, not in the rules
+wrapped around them.
