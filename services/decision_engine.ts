@@ -22,6 +22,7 @@ import {
   CalibratedExpectedPointsResult,
   CalibrationStatus,
 } from "./calibration_service";
+import { buildPointsDistribution } from "./points_distribution";
 import {
   buildFixturesByTeamGw,
   buildTeamForm,
@@ -100,6 +101,19 @@ export interface DecisionSquadPlayer {
    */
   projection_source?: "feature_model" | "expected_points_model";
   projection_reason?: string | null;
+
+  /**
+   * The shape of the outcome, not just its average: the 10th and 90th percentile
+   * of this player's own recent scores, re-centred on the projection, plus the
+   * chance of a blank (2 or fewer) and of a haul (10 or more). Measured on
+   * held-out 2024-25: the blank probability beats a constant base rate
+   * (Brier 0.1344 against 0.1411), the haul probability does not (0.0227
+   * against 0.0221), so the blank is information and the haul is decoration.
+   */
+  points_floor?: number | null;
+  points_ceiling?: number | null;
+  p_blank?: number | null;
+  p_haul?: number | null;
 
   // Legacy comparison scores (preserved for explainability/regression)
   expert_score?: number;
@@ -1220,6 +1234,10 @@ export function buildDecisionSquadFromPlayers(options: {
       usingFeatureModel && modelVector && positionModel
         ? describeProjection(positionModel, modelVector, modelXpts as number)
         : null;
+    const distribution =
+      predictionGw > 0
+        ? buildPointsDistribution({ history: history || [], gw: predictionGw, meanAnchor: rawXpts })
+        : null;
     const calStatus = CalibrationStatus.INSUFFICIENT_DATA; // Phase 5 currently inactive
 
     const decisionXpts = resolveDecisionExpectedPoints({
@@ -1286,6 +1304,10 @@ export function buildDecisionSquadFromPlayers(options: {
       decision_expected_points: decisionXpts,
       projection_source: usingFeatureModel ? "feature_model" : "expected_points_model",
       projection_reason: projectionReason,
+      points_floor: distribution ? distribution.floor : null,
+      points_ceiling: distribution ? distribution.ceiling : null,
+      p_blank: distribution ? distribution.pleq2 : null,
+      p_haul: distribution ? distribution.p10plus : null,
 
       expert_score: p.expert_score,
       future_fpl_score: p.future_fpl_score,

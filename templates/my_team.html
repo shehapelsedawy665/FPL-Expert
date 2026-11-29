@@ -252,6 +252,7 @@
                   <a href="{{ url_for('player_detail', player_id=player.id) }}">{{ player.web_name|display }}</a>
                   <small>{{ player.team_short_name|display }} · Exp Mins: {{ player.expected_minutes|decimal(0) }} · P(start): {{ (player.probability_start * 100)|decimal(0) }}% · P(app): {{ (player.probability_appearance * 100)|decimal(0) }}%</small>
                   {% if player.projection_reason %}<small class="projection-reason">{{ player.projection_reason|display }}</small>{% endif %}
+                  {% if player.p_blank is defined and player.p_blank is not none %}<small class="projection-range">Range {{ player.points_floor|decimal(0) }}-{{ player.points_ceiling|decimal(0) }} · blank risk {{ (player.p_blank * 100)|decimal(0) }}% · 10+ chance {{ (player.p_haul * 100)|decimal(0) }}%</small>{% endif %}
                 </div>
                 <div class="xpts-cell">
                   <span>xPts</span>
@@ -315,6 +316,7 @@
                 <strong>{{ analysis.decision_engine.captain.web_name|display }}</strong>
                 <p>{{ analysis.decision_engine.captain.decision_expected_points|decimal(2) }} unconditional xPts (P(app)={{ (analysis.decision_engine.captain.probability_appearance * 100)|decimal(0) }}%)</p>
                 {% if analysis.decision_engine.captain.projection_reason %}<p class="projection-reason">{{ analysis.decision_engine.captain.projection_reason|display }}</p>{% endif %}
+                {% if analysis.decision_engine.captain.p_blank is defined and analysis.decision_engine.captain.p_blank is not none %}<p class="projection-range">Range {{ analysis.decision_engine.captain.points_floor|decimal(0) }}-{{ analysis.decision_engine.captain.points_ceiling|decimal(0) }} · blank risk {{ (analysis.decision_engine.captain.p_blank * 100)|decimal(0) }}% · 10+ chance {{ (analysis.decision_engine.captain.p_haul * 100)|decimal(0) }}%</p>{% endif %}
               </div>
               <div>
                 <span>Vice captain</span>
