@@ -42,9 +42,9 @@ const BASE = "https://fantasy.premierleague.com/api";
 const ENTRY = 4107702;
 const SQUAD_SHAPE: Record<number, number> = { 1: 2, 2: 5, 3: 5, 4: 3 };
 const BUDGET = 1000;
-const TRAIN = [1, 2, 3, 4, 5, 6];
-const HOLDOUT = [7, 8, 9, 10, 11];
-const LAST_GW = 11;
+let TRAIN = [1, 2, 3, 4, 5, 6];
+let HOLDOUT = [7, 8, 9, 10, 11];
+let LAST_GW = 11;
 const POSITION_CAPTAIN_MULTIPLIER: Record<number, number> = { 1: 0.75, 2: 0.88, 3: 1, 4: 1.05 };
 
 /**
@@ -65,7 +65,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function setSeed(seed: number): void {
+export function setSeed(seed: number): void {
   RNG = mulberry32(seed);
 }
 
@@ -92,7 +92,7 @@ export interface Strategy {
   horizon?: number;
 }
 
-interface PlayerInfo {
+export interface PlayerInfo {
   name: string;
   position: number;
   team: number;
@@ -140,7 +140,7 @@ function toSample(row: Record<string, any>): MatchSample {
   };
 }
 
-interface Dataset {
+export interface Dataset {
   players: Map<number, PlayerInfo>;
   history: Map<number, Array<Record<string, any>>>;
   priors: Map<number, PriorRates>;
@@ -621,7 +621,7 @@ function wildcardSquad(
   return best;
 }
 
-interface SeasonResult {
+export interface SeasonResult {
   label: string;
   total: number;
   trainPoints: number;
@@ -633,7 +633,7 @@ interface SeasonResult {
   transfers: Array<Record<string, any>>;
 }
 
-function simulateSeason(dataset: Dataset, strategy: Strategy, label: string): SeasonResult {
+export function simulateSeason(dataset: Dataset, strategy: Strategy, label: string): SeasonResult {
   const weightPer90 = strategy.weightPer90 ?? 0.7;
   const splitByPosition = strategy.splitByPosition ?? false;
   const horizon = Math.max(1, strategy.horizon ?? 1);
@@ -1017,8 +1017,30 @@ async function main() {
     wildcardEarliestGw: 4,
     freeHitThreshold: 4,
   };
+  const sensitivity = process.argv.includes("--sensitivity");
+  const sensitivityPart = Number(process.argv[process.argv.indexOf("--sensitivity") + 1]) || 0;
   const weightSweep = process.argv.includes("--weights");
-  const variants: Array<{ label: string; strategy: Strategy }> = weightSweep
+  const sensitivitySets: Array<Array<{ label: string; strategy: Strategy }>> = [
+    [7, 8, 9, 10, 11].map((value) => ({
+      label: `TC threshold ${value}`,
+      strategy: { ...rules, tripleCaptainThreshold: value },
+    })),
+    [9, 12, 15].map((value) => ({
+      label: `BB threshold ${value}`,
+      strategy: { ...rules, benchBoostThreshold: value },
+    })),
+    [8, 12, 16].map((value) => ({
+      label: `WC gain threshold ${value}`,
+      strategy: { ...rules, wildcardGainThreshold: value },
+    })),
+    [3, 4, 6].map((value) => ({
+      label: `WC earliest GW ${value}`,
+      strategy: { ...rules, wildcardEarliestGw: value },
+    })),
+  ];
+  const variants: Array<{ label: string; strategy: Strategy }> = sensitivity
+    ? sensitivitySets[sensitivityPart] ?? sensitivitySets.flat()
+    : weightSweep
     ? [0.5, 0.6, 0.7, 0.8, 0.9, 1].map((weight) => ({
         label: `weight ${weight}`,
         strategy: { ...rules, weightPer90: weight },
@@ -1051,6 +1073,7 @@ async function main() {
       holdout: round(mean(runs.map((run) => run.holdoutPoints))),
       oracle: round(mean(runs.map((run) => run.oracleTotal))),
       chips: runs[0].chipsUsed,
+      initialSquad: runs[0].initialSquad,
       perSeed: runs.map((run) => ({
         total: run.total,
         chips: run.chipsUsed.map((chip) => `${chip.chip}@${chip.gw}:${chip.points}`).join(" ") || "none",
@@ -1072,7 +1095,20 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+/** Retarget the simulator at another season's gameweek range. */
+export function setSeasonWindow(lastGw: number, train: number[], holdout: number[]): void {
+  LAST_GW = lastGw;
+  TRAIN = train;
+  HOLDOUT = holdout;
+}
+
+export function buildInitialSquadFor(dataset: Dataset, expected: Map<number, number>, positionOf: Map<number, number>): number[] {
+  return buildInitialSquad(dataset, expected, positionOf);
+}
+
+if (process.argv[1] && process.argv[1].includes("simulate_v4")) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
