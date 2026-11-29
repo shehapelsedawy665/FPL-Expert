@@ -18,6 +18,7 @@ import {
   DEFAULT_CAPTAIN_WEIGHTS,
   FixtureContext,
 } from "./captaincy_model";
+import { blendIntoProjections, buildEngineProjections } from "./engine_projection";
 
 export const VALID_FORMATIONS: Array<[number, number, number]> = [
   [3, 5, 2],
@@ -420,6 +421,54 @@ export function analyzeTeamSquad(
         element_type: 3,
         pick_position: pick.position,
       });
+    }
+  }
+
+  // Engine projection: the event-based model (team ratings, Poisson scoreline,
+  // minutes) blended with the app's per-90 expectation. It is additive here: the
+  // XI and captain are still chosen by expert score, which is a different
+  // composite, but each player carries the blended figure for the decision.
+  const enginePoints =
+    options?.playerHistories && options?.allFixtures
+      ? buildEngineProjections({
+          players: squadPlayers
+            .filter((player) => !player.missing_data)
+            .map((player) => ({
+              id: Number(player.id),
+              position: Number(player.element_type) || 3,
+              team: Number(player.team) || 0,
+              price: Number(player.now_cost) || 45,
+            })),
+          fixtures: (options.allFixtures || []).map((fixture) => ({
+            event: fixture.event === undefined ? null : Number(fixture.event),
+            team_h: Number(fixture.team_h),
+            team_a: Number(fixture.team_a),
+            team_h_score: fixture.team_h_score === undefined ? null : Number(fixture.team_h_score),
+            team_a_score: fixture.team_a_score === undefined ? null : Number(fixture.team_a_score),
+            finished: Boolean(fixture.finished),
+          })),
+          histories: options.playerHistories,
+          gameweek: Number(gameweek) || 1,
+        })
+      : new Map<number, number>();
+
+  for (const player of squadPlayers) {
+    const engine = enginePoints.get(Number(player.id));
+    if (engine === undefined) continue;
+    const base =
+      player.calibrated_expected_points !== undefined && player.calibrated_expected_points !== null
+        ? numberValue(player.calibrated_expected_points)
+        : numberValue(player.raw_expected_points);
+    player.engine_expected_points = Math.round(engine * 10) / 10;
+    // Only blend when the app has its own per-90 expectation for this player.
+    // Without one there is nothing to blend against, and the engine figure is
+    // reported on its own rather than being dressed up as a blend.
+    if (base > 0) {
+      const blended = blendIntoProjections(
+        new Map([[Number(player.id), base]]),
+        new Map([[Number(player.id), engine]])
+      ).get(Number(player.id))!;
+      player.blended_expected_points = Math.round(blended * 10) / 10;
     }
   }
 

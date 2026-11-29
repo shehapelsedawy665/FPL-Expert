@@ -42,6 +42,41 @@ export interface FormPlayer {
 export interface Differential extends FormPlayer {
   expectedPoints: number;
   fixtureFactor: number;
+  /** The per-90 figure before the engine projection was blended in. */
+  per90ExpectedPoints?: number;
+}
+
+/**
+ * Replace the heuristic expectation with a blended one and re-rank.
+ *
+ * The heuristic (points per game, form, fixture factor) ranks ordinary players
+ * well but knows nothing about clean-sheet probability, goals conceded or the
+ * chance a player is on the pitch. The engine projection covers exactly those,
+ * and the blend of the two measured better than either alone in the GW1-11
+ * manager simulation, so the shortlist is ordered by the blend.
+ */
+export function applyProjectionBlend(
+  players: Differential[],
+  blended: Map<number, number>,
+  limit = 8
+): Differential[] {
+  const reranked = players.map((player) => {
+    const value = blended.get(player.element);
+    if (value === undefined || !Number.isFinite(value)) return player;
+    return {
+      ...player,
+      per90ExpectedPoints: player.expectedPoints,
+      expectedPoints: Math.round(value * 10) / 10,
+    };
+  });
+  const sorted = [...reranked].sort((a, b) => b.expectedPoints - a.expectedPoints);
+  const picked: Differential[] = [];
+  for (const player of sorted) {
+    if (picked.length >= limit) break;
+    if (picked.filter((row) => row.position === player.position).length >= 3) continue;
+    picked.push(player);
+  }
+  return picked;
 }
 
 export type CatchUpVerdict = "comfortable" | "doable" | "hard" | "unrealistic";

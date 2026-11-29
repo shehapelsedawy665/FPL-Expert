@@ -13,6 +13,18 @@
  * Run: npx tsx scripts/simulate_v3.ts [cachePath]
  */
 
+import * as fs from "node:fs";
+import { blendProjectionMaps, DEFAULT_BLEND_WEIGHT } from "../services/blend_projection";
+import { buildTeamLookup, marketLambdas, normalizeTeamName, parseFootballDataCsv } from "../services/market_odds";
+import {
+  aggregateFromHistory,
+  CaptainAggregate,
+  chooseCaptain,
+  DEFAULT_CAPTAIN_WEIGHTS,
+  emptyAggregate,
+  FixtureContext,
+  projectCaptainCandidate,
+} from "../services/captaincy_model";
 import {
   buildTeamRatings,
   bandPrior,
@@ -87,7 +99,7 @@ interface Dataset {
   players: Map<number, PlayerInfo>;
   history: Map<number, Array<Record<string, any>>>;
   priors: Map<number, PriorRates>;
-  fixturesByTeamGw: Map<string, Array<{ opponent: number; is_home: boolean }>>;
+  fixturesByTeamGw: Map<string, Array<{ opponent: number; is_home: boolean; difficulty: number }>>;
   live: Map<number, Map<number, { points: number; minutes: number }>>;
 }
 
@@ -146,14 +158,20 @@ async function loadDataset(cachePath: string): Promise<Dataset> {
   }
 
   const fixturesRaw = await getJson(`${BASE}/fixtures/`);
-  const fixturesByTeamGw = new Map<string, Array<{ opponent: number; is_home: boolean }>>();
+  const fixturesByTeamGw = new Map<string, Array<{ opponent: number; is_home: boolean; difficulty: number }>>();
   for (const fixture of fixturesRaw) {
     const gw = Number(fixture.event);
     if (!Number.isFinite(gw)) continue;
     const homeKey = `${fixture.team_h}-${gw}`;
     const awayKey = `${fixture.team_a}-${gw}`;
-    fixturesByTeamGw.set(homeKey, [...(fixturesByTeamGw.get(homeKey) || []), { opponent: Number(fixture.team_a), is_home: true }]);
-    fixturesByTeamGw.set(awayKey, [...(fixturesByTeamGw.get(awayKey) || []), { opponent: Number(fixture.team_h), is_home: false }]);
+    fixturesByTeamGw.set(homeKey, [
+      ...(fixturesByTeamGw.get(homeKey) || []),
+      { opponent: Number(fixture.team_a), is_home: true, difficulty: Number(fixture.team_h_difficulty) || 3 },
+    ]);
+    fixturesByTeamGw.set(awayKey, [
+      ...(fixturesByTeamGw.get(awayKey) || []),
+      { opponent: Number(fixture.team_h), is_home: false, difficulty: Number(fixture.team_a_difficulty) || 3 },
+    ]);
   }
 
   const live = new Map<number, Map<number, { points: number; minutes: number }>>();
@@ -218,6 +236,10 @@ function teamRatingsFor(dataset: Dataset, gw: number): TeamRatings {
   return buildTeamRatings(samples);
 }
 
+// Market-implied expected goals for this season's fixtures, keyed "homeId-awayId".
+// Set from main when the --market flag is passed; null means the fitted ratings win.
+let MARKET: Map<string, { home: number; away: number }> | null = null;
+
 function expectedPointsFor(dataset: Dataset, gw: number): Map<number, number> {
   const ratings = teamRatingsFor(dataset, gw);
   const samplesBefore = new Map<number, MatchSample[]>();
@@ -263,12 +285,12 @@ function expectedPointsFor(dataset: Dataset, gw: number): Map<number, number> {
     }
     let total = 0;
     for (const fixture of fixtures) {
-      const goals = fixture.is_home
-        ? expectedGoalsForFixture(info.team, fixture.opponent, ratings).home
-        : expectedGoalsForFixture(fixture.opponent, info.team, ratings).away;
-      const goalsAgainst = fixture.is_home
-        ? expectedGoalsForFixture(info.team, fixture.opponent, ratings).away
-        : expectedGoalsForFixture(fixture.opponent, info.team, ratings).home;
+      const homeId = fixture.is_home ? info.team : fixture.opponent;
+      const awayId = fixture.is_home ? fixture.opponent : info.team;
+      const fromMarket = MARKET?.get(`${homeId}-${awayId}`);
+      const pair = fromMarket ?? expectedGoalsForFixture(homeId, awayId, ratings);
+      const goals = pair.home;
+      const goalsAgainst = pair.away;
       const projection = projectPlayerFixture({
         position: info.position,
         rates: ratesById.get(id)!,
@@ -279,6 +301,73 @@ function expectedPointsFor(dataset: Dataset, gw: number): Map<number, number> {
       total += projection.expected_points;
     }
     out.set(id, total);
+  }
+  return out;
+}
+
+/**
+ * The per-90 projection the app ships: aggregate from match history (or the
+ * previous season when there is none), then expected points with fixture
+ * multipliers.
+ */
+function per90ExpectedFor(dataset: Dataset, gw: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [id, info] of dataset.players) {
+    const rows = (dataset.history.get(id) || []).filter((row) => {
+      const roundNumber = rowRound(row);
+      return roundNumber !== null && roundNumber < gw;
+    });
+    let aggregate: CaptainAggregate;
+    if (rows.length === 0) {
+      const prior = dataset.priors.get(id);
+      const position = info.position;
+      aggregate = { ...emptyAggregate(position), matches: 38 };
+      if (prior) {
+        aggregate.appearances = Math.round(38 * prior.startShare);
+        aggregate.starts = aggregate.appearances;
+        aggregate.minutes = aggregate.appearances * 80;
+        aggregate.xg = (prior.xg90 * aggregate.minutes) / 90;
+        aggregate.xa = (prior.xa90 * aggregate.minutes) / 90;
+        aggregate.bonus = (prior.bonus90 * aggregate.minutes) / 90;
+        aggregate.saves = (prior.saves90 * aggregate.minutes) / 90;
+        aggregate.clean_sheets = 0.25 * aggregate.appearances;
+        aggregate.goals_conceded = 1.4 * aggregate.appearances;
+      }
+    } else {
+      const samples = rows.map(toSample);
+      aggregate = aggregateFromHistory(info.position, rows, Math.max(1, gw - 1));
+      const recent = samples.slice(-3);
+      let recentMinutes = 0;
+      let recentXg = 0;
+      let recentXa = 0;
+      for (const row of recent) {
+        recentMinutes += row.minutes;
+        recentXg += row.xg;
+        recentXa += row.xa;
+      }
+      if (recentMinutes > 0) {
+        aggregate.recent_xg90 = (recentXg / recentMinutes) * 90;
+        aggregate.recent_xa90 = (recentXa / recentMinutes) * 90;
+      }
+    }
+    const fixtures: FixtureContext[] = (dataset.fixturesByTeamGw.get(`${info.team}-${gw}`) || []).map((fixture) => ({
+      difficulty: fixture.difficulty,
+      is_home: fixture.is_home,
+    }));
+    out.set(id, projectCaptainCandidate(aggregate, fixtures, DEFAULT_CAPTAIN_WEIGHTS).expected_points);
+  }
+  return out;
+}
+
+function blendExpected(dataset: Dataset, gw: number, weightPer90: number, splitByPosition: boolean): Map<number, number> {
+  const engine = expectedPointsFor(dataset, gw);
+  const per90 = per90ExpectedFor(dataset, gw);
+  if (!splitByPosition) return blendProjectionMaps(per90, engine, weightPer90);
+  // Variant kept for the record: engine alone for keepers and defenders.
+  const out = new Map<number, number>();
+  for (const [id, info] of dataset.players) {
+    const weight = info.position === 1 || info.position === 2 ? 0 : weightPer90;
+    out.set(id, blendProjectionMaps(new Map([[id, per90.get(id) || 0]]), new Map([[id, engine.get(id) || 0]]), weight).get(id)!);
   }
   return out;
 }
@@ -390,13 +479,13 @@ function buildInitialSquad(dataset: Dataset, expected: Map<number, number>, posi
   return bestSquad;
 }
 
-function simulateSeason(dataset: Dataset, threshold: number, label: string) {
+function simulateSeason(dataset: Dataset, threshold: number, label: string, weightPer90 = 1, splitByPosition = false) {
   const positionOf = new Map<number, number>();
   for (const [id, info] of dataset.players) positionOf.set(id, info.position);
   const priceOf = (id: number) => dataset.players.get(id)?.price || 45;
   const clubOf = (id: number) => dataset.players.get(id)?.team || 0;
 
-  const expectedGw1 = expectedPointsFor(dataset, 1);
+  const expectedGw1 = blendExpected(dataset, 1, weightPer90, splitByPosition);
   let squad = buildInitialSquad(dataset, expectedGw1, positionOf);
   const initialSquad = [...squad];
   let bank = BUDGET - squad.reduce((sum, id) => sum + priceOf(id), 0);
@@ -409,7 +498,7 @@ function simulateSeason(dataset: Dataset, threshold: number, label: string) {
   let oracleTotal = 0;
 
   for (let gw = 1; gw <= LAST_GW; gw += 1) {
-    const expected = expectedPointsFor(dataset, gw);
+    const expected = blendExpected(dataset, gw, weightPer90, splitByPosition);
 
     if (freeTransfers > 0) {
       const currentValue = bestXi(squad, expected, positionOf).value;
@@ -497,13 +586,191 @@ function simulateSeason(dataset: Dataset, threshold: number, label: string) {
   };
 }
 
+function spearman(pairs: Array<[number, number]>): number {
+  const n = pairs.length;
+  if (n < 3) return 0;
+  const rank = (values: number[]): number[] => {
+    const order = values.map((value, index) => ({ value, index })).sort((a, b) => a.value - b.value);
+    const ranks = new Array(values.length).fill(0);
+    let i = 0;
+    while (i < order.length) {
+      let j = i;
+      while (j + 1 < order.length && order[j + 1].value === order[i].value) j += 1;
+      const average = (i + j) / 2 + 1;
+      for (let k = i; k <= j; k += 1) ranks[order[k].index] = average;
+      i = j + 1;
+    }
+    return ranks;
+  };
+  const xs = rank(pairs.map(([x]) => x));
+  const ys = rank(pairs.map(([, y]) => y));
+  const meanX = xs.reduce((sum, v) => sum + v, 0) / n;
+  const meanY = ys.reduce((sum, v) => sum + v, 0) / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let k = 0; k < n; k += 1) {
+    num += (xs[k] - meanX) * (ys[k] - meanY);
+    dx += (xs[k] - meanX) ** 2;
+    dy += (ys[k] - meanY) ** 2;
+  }
+  return dx > 0 && dy > 0 ? num / Math.sqrt(dx * dy) : 0;
+}
+
+interface AccuracyRow {
+  gw: number;
+  spearman: number;
+  mae: number;
+  top20HitRate: number;
+  top11Actual: number;
+  captain: string;
+  captainPoints: number;
+}
+
+function evaluateProjections(dataset: Dataset, fromGw: number, toGw: number): AccuracyRow[] {
+  const rows: AccuracyRow[] = [];
+  for (let gw = fromGw; gw <= toGw; gw += 1) {
+    const predicted = expectedPointsFor(dataset, gw);
+    const actual: Array<{ id: number; points: number; name: string }> = [];
+    for (const [id, history] of dataset.history) {
+      const row = history.find((entry) => rowRound(entry) === gw);
+      if (!row) continue;
+      const minutes = Number(row.minutes) || 0;
+      if (minutes <= 0) continue;
+      actual.push({ id, points: Number(row.total_points) || 0, name: dataset.players.get(id)?.name || String(id) });
+    }
+    const pairs: Array<[number, number]> = actual.map((entry) => [predicted.get(entry.id) || 0, entry.points]);
+    const mae =
+      pairs.length > 0 ? pairs.reduce((sum, [p, a]) => sum + Math.abs(p - a), 0) / pairs.length : 0;
+
+    const predictedOrder = actual
+      .map((entry) => ({ ...entry, projection: predicted.get(entry.id) || 0 }))
+      .sort((a, b) => b.projection - a.projection);
+    const actualTop20 = new Set(
+      [...actual].sort((a, b) => b.points - a.points).slice(0, 20).map((entry) => entry.id)
+    );
+    const predictedTop20 = predictedOrder.slice(0, 20);
+    const hits = predictedTop20.filter((entry) => actualTop20.has(entry.id)).length;
+    const top11 = predictedOrder
+      .filter((entry) => (predicted.get(entry.id) || 0) > 0)
+      .slice(0, 11)
+      .reduce((sum, entry) => sum + entry.points, 0);
+    const captain = predictedOrder[0];
+
+    rows.push({
+      gw,
+      spearman: round(spearman(pairs)),
+      mae: round(mae),
+      top20HitRate: round(hits / 20),
+      top11Actual: top11,
+      captain: captain?.name || "",
+      captainPoints: captain?.points || 0,
+    });
+  }
+  return rows;
+}
+
 async function main() {
   const cachePath = process.argv[2] || "/tmp/fpl_hist.json";
+  const useMarket = process.argv.includes("--market");
+  const wantAccuracy = process.argv.includes("--accuracy");
+  let marketMap: Map<string, { home: number; away: number }> | null = null;
+  if (useMarket || wantAccuracy) {
+    const cached = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+    const lookup = buildTeamLookup(cached.bootstrap.teams || []);
+    const csv = fs.readFileSync("/tmp/E0.csv", "utf8");
+    const { byFixture, unmatched } = marketLambdas(parseFootballDataCsv(csv), lookup);
+    MARKET = byFixture;
+    marketMap = byFixture;
+    console.error(`market fixtures: ${byFixture.size}, unmatched: ${unmatched.length ? unmatched.join(", ") : "none"}`);
+  }
   const dataset = await loadDataset(cachePath);
-  const results = [
-    simulateSeason(dataset, 0.5, "xp engine, threshold 0.5"),
-    simulateSeason(dataset, 2.5, "xp engine, threshold 2.5"),
-  ];
+  const weightArg = process.argv[3];
+  const splitArg = process.argv[4] === "split";
+  let results;
+  if (useMarket && weightArg !== undefined) {
+    results = [simulateSeason(dataset, 0.5, `market odds, blend per90 ${weightArg}${splitArg ? " (engine for GK/DEF)" : ""}`, Number(weightArg), splitArg)];
+  } else if (weightArg !== undefined) {
+    results = [simulateSeason(dataset, 0.5, `blend per90 ${weightArg}${splitArg ? " (engine for GK/DEF)" : ""}`, Number(weightArg), splitArg)];
+  } else {
+    results = [1, 0.75, 0.5, 0.25, 0].map((weight) =>
+      simulateSeason(dataset, 0.5, `blend per90 ${weight}`, weight, false)
+    );
+    results.push(simulateSeason(dataset, 0.5, "blend per90 1.0 with engine for GK/DEF", 1, true));
+    results.push(simulateSeason(dataset, 0.5, "blend per90 0.75 with engine for GK/DEF", 0.75, true));
+  }
+
+  if (wantAccuracy) {
+    const configs: Array<{ label: string; market: Map<string, { home: number; away: number }> | null }> = [
+      { label: "team ratings only", market: null },
+      { label: "market odds (Poisson fit)", market: marketMap },
+    ];
+    const report = configs.map((config) => {
+      MARKET = config.market;
+      const train = evaluateProjections(dataset, 1, 6);
+      const holdout = evaluateProjections(dataset, 7, 11);
+      const summarise = (rows: AccuracyRow[]) => ({
+        spearman: round(rows.reduce((sum, row) => sum + row.spearman, 0) / rows.length),
+        mae: round(rows.reduce((sum, row) => sum + row.mae, 0) / rows.length),
+        top20HitRate: round(rows.reduce((sum, row) => sum + row.top20HitRate, 0) / rows.length),
+        top11Actual: rows.reduce((sum, row) => sum + row.top11Actual, 0),
+        captainPoints: rows.reduce((sum, row) => sum + row.captainPoints, 0),
+        rows,
+      });
+      return { label: config.label, train: summarise(train), holdout: summarise(holdout) };
+    });
+    // Team-level check: which goal expectation is closer to the real scoreline,
+    // the ratings fitted on team xG or the bookmaker's price?
+    const csv = fs.readFileSync("/tmp/E0.csv", "utf8");
+    const lookup = buildTeamLookup(JSON.parse(fs.readFileSync(cachePath, "utf8")).bootstrap.teams || []);
+    const actualByFixture = new Map<string, { home: number; away: number }>();
+    for (const match of parseFootballDataCsv(csv)) {
+      const home = lookup.get(normalizeTeamName(match.homeTeam));
+      const away = lookup.get(normalizeTeamName(match.awayTeam));
+      if (home === undefined || away === undefined) continue;
+      if (match.homeGoals === undefined || match.awayGoals === undefined) continue;
+      actualByFixture.set(`${home}-${away}`, { home: match.homeGoals, away: match.awayGoals });
+    }
+    let ratingsError = 0;
+    let marketError = 0;
+    let counted = 0;
+    for (let gw = 1; gw <= 11; gw += 1) {
+      const ratings = teamRatingsFor(dataset, gw);
+      for (const [key, fixtures] of dataset.fixturesByTeamGw) {
+        const teamId = Number(key.split("-")[0]);
+        if (Number(key.split("-")[1]) !== gw) continue;
+        for (const fixture of fixtures) {
+          if (!fixture.is_home) continue; // the home side counts each match once
+          const homeId = teamId;
+          const actual = actualByFixture.get(`${homeId}-${fixture.opponent}`);
+          if (!actual) continue;
+          const ratingPair = expectedGoalsForFixture(homeId, fixture.opponent, ratings);
+          const marketPair = marketMap?.get(`${homeId}-${fixture.opponent}`);
+          ratingsError += Math.abs(ratingPair.home - actual.home) + Math.abs(ratingPair.away - actual.away);
+          if (marketPair) {
+            marketError += Math.abs(marketPair.home - actual.home) + Math.abs(marketPair.away - actual.away);
+          }
+          counted += 2;
+        }
+      }
+    }
+    console.log(
+      JSON.stringify(
+        {
+          mode: "accuracy",
+          configs: report,
+          teamGoals: {
+            fixtures: counted / 2,
+            ratingsMae: round(ratingsError / Math.max(1, counted)),
+            marketMae: round(marketError / Math.max(1, counted)),
+          },
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
 
   const history = await getJson(`${BASE}/entry/${ENTRY}/history/`);
   let realTrain = 0;

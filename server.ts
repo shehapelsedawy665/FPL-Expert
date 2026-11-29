@@ -16,6 +16,7 @@ import {
   formatDeadlineCountdown,
   fetchPlayerSummary,
   fetchTeamData,
+  fetchPlayerHistories,
   getSharedPlayerHistories,
   fixtureDataForTeam,
   addFixtureData,
@@ -99,11 +100,14 @@ import {
 import { isRtl, normalizeLang, translate } from "./services/i18n";
 import {
   CATCHUP_SERVICE_VERSION,
+  applyProjectionBlend,
   catchUpPlan,
   rankDifferentials,
   remainingFixturesByTeam,
   type FormPlayer,
 } from "./services/catchup_service";
+import { blendIntoProjections, buildEngineProjections } from "./services/engine_projection";
+import { fetchMarketOddsCsv, premierLeagueMarketLambdas } from "./services/market_odds";
 import {
   LIVE_SERVICE_VERSION,
   elementsStillToPlay,
@@ -2087,6 +2091,63 @@ function formPlayersFromBootstrap(bootstrap: Record<string, any>): FormPlayer[] 
   }));
 }
 
+/**
+ * Blend the per-90 expectation with the engine projection for a shortlist.
+ * The engine projects one gameweek, so it is scaled by the horizon the
+ * shortlist is planned over.
+ */
+async function blendedShortlistProjections(
+  shortlist: Array<{ element: number; position: string; team: number; expectedPoints: number }>,
+  bootstrap: Record<string, any>,
+  fixtures: Array<Record<string, any>>,
+  gameweek: number,
+  horizon: number,
+  market: Map<string, { home: number; away: number }> | null
+): Promise<Map<number, number>> {
+  if (shortlist.length === 0) return new Map();
+  const elements = new Map<number, any>();
+  for (const player of (bootstrap.players || (bootstrap as any).elements || [])) {
+    elements.set(Number(player.id), player);
+  }
+  const ids = shortlist.map((player) => Number(player.element));
+  let histories: Record<number, Array<Record<string, any>>> = {};
+  try {
+    histories = await fetchPlayerHistories(ids);
+  } catch {
+    histories = {};
+  }
+  const engine = buildEngineProjections({
+    players: shortlist
+      .filter((player) => elements.has(Number(player.element)))
+      .map((player) => {
+        const element = elements.get(Number(player.element));
+        return {
+          id: Number(player.element),
+          position: Number(element.element_type) || 3,
+          team: Number(element.team) || Number(player.team) || 0,
+          price: Number(element.now_cost) || 45,
+        };
+      }),
+    fixtures: fixtures.map((fixture) => ({
+      event: fixture.event === undefined ? null : Number(fixture.event),
+      team_h: Number(fixture.team_h),
+      team_a: Number(fixture.team_a),
+      team_h_score: fixture.team_h_score === undefined ? null : Number(fixture.team_h_score),
+      team_a_score: fixture.team_a_score === undefined ? null : Number(fixture.team_a_score),
+      finished: Boolean(fixture.finished),
+    })),
+    histories,
+    gameweek,
+    market,
+  });
+  if (engine.size === 0) return new Map();
+  const scaled = new Map<number, number>();
+  for (const [id, points] of engine) scaled.set(id, points * Math.max(1, horizon));
+  const per90 = new Map<number, number>();
+  for (const player of shortlist) per90.set(Number(player.element), Number(player.expectedPoints) || 0);
+  return blendIntoProjections(per90, scaled);
+}
+
 async function buildCatchUpView(teamId: number) {
   const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
   const startGameweek = nextUnfinishedGameweek(bootstrap.events);
@@ -2094,6 +2155,12 @@ async function buildCatchUpView(teamId: number) {
     .length;
   const loads = remainingFixturesByTeam(fixtures, startGameweek);
   const players = formPlayersFromBootstrap(bootstrap);
+  // Bookmaker prices for the upcoming Premier League fixtures: free, no key.
+  // An empty result simply means the engine falls back to its own ratings.
+  const marketCsv = await fetchMarketOddsCsv();
+  const market = marketCsv
+    ? premierLeagueMarketLambdas(marketCsv, (bootstrap as any).teams || [])
+    : null;
   const teamNames = new Map<number, string>();
   for (const team of (bootstrap as any).teams || []) {
     teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
@@ -2126,10 +2193,23 @@ async function buildCatchUpView(teamId: number) {
       for (const pick of picks) owned.add(Number(pick.element));
     }
 
-    const differentials = rankDifferentials(players, loads, gameweeksRemaining, {
-      limit: 8,
+    // Rank wide, blend the engine projection in, then keep the best eight.
+    const shortlist = rankDifferentials(players, loads, gameweeksRemaining, {
+      limit: 24,
       exclude: owned,
-    }).map((player) => ({ ...player, team_name: teamNames.get(player.team) || "" }));
+    });
+    const blended = await blendedShortlistProjections(
+      shortlist,
+      bootstrap as unknown as Record<string, any>,
+      fixtures,
+      startGameweek,
+      gameweeksRemaining,
+      market
+    );
+    const differentials = applyProjectionBlend(shortlist, blended, 8).map((player) => ({
+      ...player,
+      team_name: teamNames.get(player.team) || "",
+    }));
 
     plans.push({
       league_id: leagueId,
