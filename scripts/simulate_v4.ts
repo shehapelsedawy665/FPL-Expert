@@ -108,6 +108,15 @@ export interface Strategy {
    * double nothing. Null keeps the plain highest-projection rule.
    */
   captainRequireLastMinutes?: number | null;
+  /**
+   * Captain upside. The captain is the one place where a high ceiling is worth
+   * more than a safe average, so his score is the projection plus this weight
+   * times his recent ceiling (second-best of his last five matches). Zero keeps
+   * the plain projection rule.
+   */
+  captainCeilingWeight?: number | null;
+  /** Projected gain a free transfer must clear before it is made. Default 0.5. */
+  transferGainThreshold?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
   horizon?: number;
@@ -901,8 +910,9 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         // Selling a man who did not play last gameweek needs less persuasion than
         // a normal upgrade: he is not currently a football player in this squad.
         const stale = stopped.includes(best.sell);
+        const freeBar = strategy.transferGainThreshold ?? 0.5;
         const worthIt = free
-          ? best.gain > (stale ? 0 : 0.5)
+          ? best.gain > (stale ? 0 : freeBar)
           : strategy.hitThreshold !== null &&
             strategy.hitThreshold !== undefined &&
             best.gain > strategy.hitThreshold;
@@ -995,14 +1005,17 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         ? finalXi.filter((id) => lastMinutesOf(id) >= (strategy.captainRequireLastMinutes as number))
         : finalXi;
     const captainFrom = captainPool.length > 0 ? captainPool : finalXi;
-    const captain = captainFrom.reduce(
-      (top, id) =>
-        (expected.get(id) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(id) || 3] || 1) >
-        (expected.get(top) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(top) || 3] || 1)
-          ? id
-          : top,
-      captainFrom[0]
-    );
+    // Recent ceiling, from matches strictly before this gameweek.
+    const ceilingOf = (id: number): number => {
+      const rows = (dataset.history.get(id) || []).filter((row) => Number(row.round) > 0 && Number(row.round) < gw);
+      const recent = rows.slice(-5).map((row) => Number(row.total_points) || 0).sort((a, b) => b - a);
+      return recent.length > 1 ? recent[1] : recent[0] || 0;
+    };
+    const ceilingWeight = strategy.captainCeilingWeight ?? 0;
+    const captainScore = (id: number) =>
+      (expected.get(id) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(id) || 3] || 1) +
+      ceilingWeight * ceilingOf(id);
+    const captain = captainFrom.reduce((top, id) => (captainScore(id) > captainScore(top) ? id : top), captainFrom[0]);
 
     const actual = (id: number) => minutes.get(id)?.points || 0;
     for (const id of finalXi) gwPoints += actual(id);

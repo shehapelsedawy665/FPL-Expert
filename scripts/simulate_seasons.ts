@@ -701,6 +701,8 @@ async function main() {
       freeHitThreshold: 4,
       repairThreshold: null,
       captainRequireLastMinutes: null,
+      captainCeilingWeight: 0,
+      transferGainThreshold: 0.5,
     };
     // Reactive chip thresholds can be overridden from the command line so a grid
     // can be swept without editing the file. Every one of them is a gain the
@@ -722,6 +724,8 @@ async function main() {
       ["--transfers", "maxTransfersPerGw"],
       ["--repair", "repairThreshold"],
       ["--captain-minutes", "captainRequireLastMinutes"],
+      ["--captain-ceiling", "captainCeilingWeight"],
+      ["--gain", "transferGainThreshold"],
     ] as Array<[string, keyof Strategy]>) {
       const value = argValue(flag);
       if (value !== null) (rules as any)[key] = value;
