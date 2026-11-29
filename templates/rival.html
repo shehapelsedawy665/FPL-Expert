@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% if comparison %}{{ comparison.team_name }}{% else %}Rival{% endif %} · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">RIVAL SCOUT</div>
+          <h1>{% if comparison %}{{ comparison.team_name }}{% else %}Team{% endif %}</h1>
+          {% if comparison %}
+            <p class="page-intro">
+              {{ comparison.manager_name }}{% if comparison.gameweek %} · Gameweek {{ comparison.gameweek }}{% endif %}
+              {% if comparison.total_points is not null %} · {{ comparison.total_points }} points{% endif %}
+              {% if comparison.points_gap is not null %}
+                {% if comparison.points_gap > 0 %} · {{ comparison.points_gap }} ahead of you{% elif comparison.points_gap < 0 %} · {{ -comparison.points_gap }} behind you{% else %} · level with you{% endif %}
+              {% endif %}
+            </p>
+          {% endif %}
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="status-panel error-panel" role="alert"><strong>Team unavailable</strong><p>{{ error }}</p></section>
+      {% endif %}
+
+      {% if comparison %}
+        {% if not team_id %}
+          <section class="chip-panel">
+            <p class="chip-intro">Open My Team once with your FPL Team ID to see the players you share and the ones only one of you owns.</p>
+          </section>
+        {% endif %}
+
+        {% if comparison.captain or comparison.chip %}
+          <section class="chip-panel">
+            <div class="section-heading">
+              <div><div class="eyebrow">THIS GAMEWEEK</div><h2>Their calls</h2></div>
+            </div>
+            <ul class="plain-list">
+              {% if comparison.captain %}<li><strong>Captain:</strong> {{ comparison.captain.name }} ({{ comparison.captain.team }}, {{ comparison.captain.points }} pts)</li>{% endif %}
+              {% if comparison.chip %}<li><strong>Chip played:</strong> {{ comparison.chip }}</li>{% endif %}
+              {% if comparison.gameweek_points is not null %}<li><strong>Gameweek points:</strong> {{ comparison.gameweek_points }}</li>{% endif %}
+            </ul>
+          </section>
+        {% endif %}
+
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div><div class="eyebrow">SQUAD</div><h2>Their 15</h2></div>
+            <span class="chip-basis">{{ comparison.squad|length }} players</span>
+          </div>
+          <div class="league-rows">
+            <div class="league-row league-head"><span>Pos</span><span>Player</span><span>Team</span><span>Pts</span><span>£</span><span>XI</span></div>
+            {% for player in comparison.squad %}
+              <div class="league-row{% if player.is_captain %} league-you{% endif %}">
+                <span>{{ player.position }}</span>
+                <span>{{ player.name }}{% if player.is_captain %} (C){% endif %}</span>
+                <span>{{ player.team }}</span>
+                <span>{{ player.points }}</span>
+                <span>{{ player.cost|display }}</span>
+                <span>{% if player.multiplier > 1 %}x{{ player.multiplier }}{% elif player.position == "GK" or player.multiplier == 1 %}·{% endif %}</span>
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        {% if team_id %}
+          <section class="chip-panel">
+            <div class="section-heading">
+              <div><div class="eyebrow">DIFFERENTIALS</div><h2>Where you differ</h2></div>
+            </div>
+            <div class="split-columns">
+              <div>
+                <h3 class="split-title">They own, you don't</h3>
+                {% if comparison.only_rival|length %}
+                  <ul class="plain-list">
+                    {% for player in comparison.only_rival %}
+                      <li>{{ player.name }} <span class="muted">({{ player.position }}, {{ player.team }}, {{ player.points }} pts)</span></li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  <p class="muted">Same 15 as you.</p>
+                {% endif %}
+              </div>
+              <div>
+                <h3 class="split-title">You own, they don't</h3>
+                {% if comparison.only_me|length %}
+                  <ul class="plain-list">
+                    {% for player in comparison.only_me %}
+                      <li>{{ player.name }} <span class="muted">({{ player.position }}, {{ player.team }}, {{ player.points }} pts)</span></li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  <p class="muted">Same 15 as you.</p>
+                {% endif %}
+              </div>
+            </div>
+          </section>
+        {% endif %}
+
+        {% if comparison.transfers|length %}
+          <section class="chip-panel">
+            <div class="section-heading">
+              <div><div class="eyebrow">MOVES</div><h2>Their latest transfers</h2></div>
+            </div>
+            <ul class="plain-list">
+              {% for transfer in comparison.transfers %}
+                <li>GW{{ transfer.event }}: <strong>{{ transfer.player_in }}</strong> in, {{ transfer.player_out }} out</li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endif %}
+      {% endif %}
+
+      <p class="page-footer-note">
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Back to your leagues</a>
+      </p>
+    </main>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>

@@ -44,15 +44,15 @@
             </span>
           </div>
           {% if league.rank %}
-            <p class="chip-intro">{{ league.total }} points, {{ league.gap_to_leader }} behind the leader ({{ league.leader_total }}).</p>
+            <p class="chip-intro">{{ league.total }} points, {{ league.gap_to_leader }} behind the leader ({{ league.leader_total }}). Tap a team name to scout them.</p>
             <div class="league-rows">
               <div class="league-row league-head"><span>#</span><span>Team</span><span>Manager</span><span>Pts</span><span>Gap</span><span>GW</span></div>
               {% for rival in league.ahead %}
-                <div class="league-row"><span>{{ rival.rank }}</span><span>{{ rival.team_name }}</span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>+{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
+                <div class="league-row"><span>{{ rival.rank }}</span><span><a href="/rival/{{ rival.entry }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ rival.team_name }}</a></span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>+{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
               {% endfor %}
               <div class="league-row league-you"><span>{{ league.rank }}</span><span><strong>You</strong></span><span>—</span><span>{{ league.total }}</span><span>—</span><span>—</span></div>
               {% for rival in league.behind %}
-                <div class="league-row"><span>{{ rival.rank }}</span><span>{{ rival.team_name }}</span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
+                <div class="league-row"><span>{{ rival.rank }}</span><span><a href="/rival/{{ rival.entry }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ rival.team_name }}</a></span><span>{{ rival.manager_name }}</span><span>{{ rival.total }}</span><span>{{ rival.gap }}</span><span>{{ rival.event_total|display }}</span></div>
               {% endfor %}
             </div>
           {% endif %}

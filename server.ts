@@ -8,6 +8,9 @@ import {
   fetchTeamHistory,
   fetchEntryLeagues,
   fetchClassicLeagueStandings,
+  fetchEntryTransfers,
+  fetchTeamPicks,
+  fetchTeamEntry,
   getNextEvent,
   formatDeadlineCountdown,
   fetchPlayerSummary,
@@ -83,6 +86,11 @@ import {
   LEAGUE_SERVICE_VERSION,
   type LeagueComparison,
 } from "./services/league_service";
+import {
+  RIVAL_SERVICE_VERSION,
+  buildRivalComparison,
+  type PlayerLookup,
+} from "./services/rival_service";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1662,6 +1670,141 @@ app.get("/api/leagues", async (req: Request, res: Response) => {
     res.json({ version: LEAGUE_SERVICE_VERSION, team_id: teamId, leagues });
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Could not load leagues" });
+  }
+});
+
+// ============================================================================
+// RIVALS - scouting the teams around you (public data, no login)
+// ============================================================================
+
+const POSITION_BY_ELEMENT_TYPE: Record<number, string> = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
+
+function buildPlayerLookup(bootstrap: Record<string, any>): PlayerLookup {
+  const teamNames = new Map<number, string>();
+  for (const team of (bootstrap as any).teams || []) {
+    teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
+  }
+  const lookup: PlayerLookup = {};
+  for (const player of (bootstrap as any).players || []) {
+    lookup[Number(player.id)] = {
+      name: String(player.web_name || `Player ${player.id}`),
+      position: POSITION_BY_ELEMENT_TYPE[Number(player.element_type)] || "?",
+      team: teamNames.get(Number(player.team)) || "",
+      points: Number(player.total_points) || 0,
+      cost: (Number(player.now_cost) || 0) / 10,
+    };
+  }
+  return lookup;
+}
+
+/**
+ * Picks for the newest gameweek the API will serve. The bootstrap's reference
+ * gameweek is the last *confirmed* one, which can be a week behind a gameweek
+ * whose matches are already played, so try the next one first and fall back.
+ */
+async function latestPicks(
+  teamId: number,
+  referenceGameweek: number
+): Promise<{ picks: Array<Record<string, any>>; gameweek: number }> {
+  for (const gameweek of [referenceGameweek + 1, referenceGameweek]) {
+    try {
+      const payload = await fetchTeamPicks(teamId, gameweek);
+      const picks = Array.isArray(payload?.picks) ? payload.picks : [];
+      if (picks.length > 0) return { picks, gameweek };
+    } catch {
+      // No squad published for that gameweek yet, try the previous one.
+    }
+  }
+  return { picks: [], gameweek: referenceGameweek };
+}
+
+async function buildRivalView(teamId: number | null, rivalId: number) {
+  const bootstrap = await fetchBootstrapData();
+  const referenceGameweek = bootstrap.reference_gameweek;
+  const lookup = buildPlayerLookup(bootstrap);
+
+  const [rivalEntry, rivalPicksResult, rivalHistory, rivalTransfers] = await Promise.all([
+    fetchTeamEntry(rivalId),
+    latestPicks(rivalId, referenceGameweek),
+    fetchTeamHistory(rivalId),
+    fetchEntryTransfers(rivalId),
+  ]);
+
+  let myPicks: Array<Record<string, any>> | null = null;
+  let myTotal: number | null = null;
+  if (teamId) {
+    try {
+      const [picksResult, entry] = await Promise.all([
+        latestPicks(teamId, referenceGameweek),
+        fetchTeamEntry(teamId),
+      ]);
+      myPicks = picksResult.picks.length > 0 ? picksResult.picks : null;
+      const total = Number(entry?.summary_overall_points);
+      myTotal = Number.isFinite(total) ? total : null;
+    } catch {
+      myPicks = null;
+    }
+  }
+
+  return buildRivalComparison({
+    rival: rivalEntry,
+    rivalPicks: rivalPicksResult.picks,
+    rivalEntryHistory: rivalHistory,
+    rivalTransfers,
+    myPicks,
+    myTotalPoints: myTotal,
+    lookup,
+    gameweek: rivalPicksResult.gameweek,
+  });
+}
+
+app.get("/rival/:entry_id", async (req: Request, res: Response) => {
+  const rivalId = parseInt(String(req.params.entry_id || ""), 10);
+  const teamIdStr =
+    typeof req.query.team_id === "string" && req.query.team_id.trim()
+      ? req.query.team_id.trim()
+      : String(res.locals.team_id || "");
+  const teamId = parseTeamId(teamIdStr);
+
+  if (!Number.isFinite(rivalId) || rivalId <= 0) {
+    return res.status(400).render("rival.html", {
+      team_id: teamIdStr,
+      comparison: null,
+      error: "That team link is not valid.",
+      request: buildRequestContext(req),
+    });
+  }
+
+  try {
+    const comparison = await buildRivalView(teamId || null, rivalId);
+    res.render("rival.html", {
+      team_id: teamIdStr,
+      comparison,
+      error: null,
+      request: buildRequestContext(req),
+    });
+  } catch (error: any) {
+    res.render("rival.html", {
+      team_id: teamIdStr,
+      comparison: null,
+      error: error?.message || "Could not load that team right now.",
+      request: buildRequestContext(req),
+    });
+  }
+});
+
+app.get("/api/rival/:entry_id", async (req: Request, res: Response) => {
+  const rivalId = parseInt(String(req.params.entry_id || ""), 10);
+  const teamId =
+    parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!Number.isFinite(rivalId) || rivalId <= 0) {
+    return res.status(400).json({ error: "Provide a valid rival team id." });
+  }
+  try {
+    const comparison = await buildRivalView(teamId || null, rivalId);
+    res.json({ version: RIVAL_SERVICE_VERSION, comparison });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Could not load that team" });
   }
 });
 

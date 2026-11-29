@@ -793,6 +793,31 @@ export async function fetchTeamHistory(teamId: number): Promise<Record<string, a
   }
 }
 
+export const FPL_ENTRY_TRANSFERS_URL =
+  "https://fantasy.premierleague.com/api/entry/{team_id}/transfers/";
+
+/**
+ * A rival's transfer history. Public data: no login is involved.
+ * Failures are swallowed, the page just shows no transfers.
+ */
+export async function fetchEntryTransfers(teamId: number): Promise<Array<Record<string, any>>> {
+  if (!Number.isFinite(teamId) || teamId <= 0) return [];
+
+  const cacheKey = `entry-transfers:${teamId}`;
+  const cached = responseCache.get(cacheKey);
+  if (cached) return cached;
+
+  const url = FPL_ENTRY_TRANSFERS_URL.replace("{team_id}", String(teamId));
+  try {
+    const payload = await fetchJson(url, "the FPL transfers service");
+    const rows = Array.isArray(payload) ? payload : [];
+    responseCache.set(cacheKey, rows);
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
 export interface NextEventInfo {
   id: number;
   name: string;
