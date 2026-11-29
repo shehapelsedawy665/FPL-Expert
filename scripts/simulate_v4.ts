@@ -102,6 +102,12 @@ export interface Strategy {
    * Null keeps the old behaviour, so earlier numbers stay reproducible.
    */
   repairThreshold?: number | null;
+  /**
+   * Captain safety: the captain must have played at least this many minutes in
+   * his most recent match, because a captain who does not take the pitch scores
+   * double nothing. Null keeps the plain highest-projection rule.
+   */
+  captainRequireLastMinutes?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
   horizon?: number;
@@ -983,13 +989,19 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       }
     }
 
-    const captain = finalXi.reduce(
+    const lastMinutesOf = (id: number) => dataset.live.get(gw - 1)?.get(id)?.minutes ?? 0;
+    const captainPool =
+      (strategy.captainRequireLastMinutes ?? null) !== null && gw > 1
+        ? finalXi.filter((id) => lastMinutesOf(id) >= (strategy.captainRequireLastMinutes as number))
+        : finalXi;
+    const captainFrom = captainPool.length > 0 ? captainPool : finalXi;
+    const captain = captainFrom.reduce(
       (top, id) =>
         (expected.get(id) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(id) || 3] || 1) >
         (expected.get(top) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(top) || 3] || 1)
           ? id
           : top,
-      finalXi[0]
+      captainFrom[0]
     );
 
     const actual = (id: number) => minutes.get(id)?.points || 0;
