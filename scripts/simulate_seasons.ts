@@ -317,6 +317,25 @@ function templateSeason(season: string): { total: number; rows: Array<{ gw: numb
  * The template benchmark, separated from the file read so a test can hand it
  * rewritten rows and prove which columns it is allowed to look at.
  */
+/**
+ * merged_gw carries one row per player per fixture, so a double gameweek gives
+ * the same player two rows in one round. Sum them before scoring anything, or
+ * the same points are counted twice and the benchmark silently inflates.
+ */
+function aggregateByElement(rows: Array<Record<string, string>>): Array<Record<string, string>> {
+  const out = new Map<string, Record<string, string>>();
+  for (const row of rows) {
+    const key = String(row.element);
+    const existing = out.get(key);
+    if (!existing) {
+      out.set(key, { ...row });
+      continue;
+    }
+    existing.total_points = String(num(existing.total_points) + num(row.total_points));
+  }
+  return [...out.values()];
+}
+
 export function templateFromRows(
   gwRows: Array<Record<string, string>>
 ): { total: number; rows: Array<{ gw: number; points: number }> } {
@@ -326,6 +345,7 @@ export function templateFromRows(
     if (!gw) continue;
     byGw.set(gw, [...(byGw.get(gw) || []), row]);
   }
+  for (const [gw, rows] of byGw) byGw.set(gw, aggregateByElement(rows));
   const gameweeks = [...byGw.keys()].sort((a, b) => a - b);
   const rows: Array<{ gw: number; points: number }> = [];
   let total = 0;
@@ -371,6 +391,155 @@ export function templateFromRows(
     rows.push({ gw, points });
   }
   return { total, rows };
+}
+
+/**
+ * The same ownership template, but managed like a real team instead of a
+ * hindsight machine: it starts from the most-owned legal fifteen at the opening
+ * gameweek, obeys the 100.0m budget and the three-per-club rule, and makes at
+ * most one free transfer per gameweek towards whoever the crowd owns that week.
+ * The per-gameweek template above re-picks all fifteen for free every week, so
+ * its total overstates what a real rival scores.
+ */
+export function fairTemplate(season: string): { total: number; transfers: number } {
+  const gwRows = parseCsv(`${DATA_ROOT}/${season}/merged_gw.csv`);
+  const byGw = new Map<number, Array<Record<string, string>>>();
+  for (const row of gwRows) {
+    const gw = Number(row.round || row.GW);
+    if (!gw) continue;
+    byGw.set(gw, [...(byGw.get(gw) || []), row]);
+  }
+  for (const [gw, rows] of byGw) byGw.set(gw, aggregateByElement(rows));
+  const gameweeks = [...byGw.keys()].sort((a, b) => a - b);
+  const positionOf = (row: Record<string, string>): number => {
+    const position = String(row.position || "");
+    if (position === "GK" || position === "GKP") return 1;
+    if (position === "DEF") return 2;
+    if (position === "MID") return 3;
+    return 4;
+  };
+  const shape: Record<number, number> = { 1: 2, 2: 5, 3: 5, 4: 3 };
+  const ownership = (row: Record<string, string>) => num(row.selected);
+  const price = (row: Record<string, string>) => {
+    const value = num(row.value);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  const clubOf = (row: Record<string, string>) => String(row.team);
+  const BUDGET_FAIR = 1000;
+
+  const targetSquad = (rows: Array<Record<string, string>>): Array<Record<string, string>> => {
+    const ranked = [...rows].sort((a, b) => ownership(b) - ownership(a));
+    const squad: Array<Record<string, string>> = [];
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    const clubs = new Map<string, number>();
+    let spend = 0;
+    for (const pass of [0, 1]) {
+      for (const row of ranked) {
+        if (squad.length === 15) break;
+        const position = positionOf(row);
+        if (counts[position] >= shape[position]) continue;
+        if (squad.some((picked) => String(picked.element) === String(row.element))) continue;
+        if (pass === 0 && spend + price(row) > BUDGET_FAIR) continue;
+        if ((clubs.get(clubOf(row)) || 0) >= 3) continue;
+        squad.push(row);
+        counts[position] += 1;
+        clubs.set(clubOf(row), (clubs.get(clubOf(row)) || 0) + 1);
+        spend += price(row);
+      }
+    }
+    return squad;
+  };
+
+  const xiOf = (squad: Array<Record<string, string>>): Array<Record<string, string>> => {
+    const byPosition: Record<number, Array<Record<string, string>>> = { 1: [], 2: [], 3: [], 4: [] };
+    for (const row of [...squad].sort((a, b) => ownership(b) - ownership(a))) byPosition[positionOf(row)].push(row);
+    if (byPosition[1].length === 0 || byPosition[2].length < 3 || byPosition[3].length < 2 || byPosition[4].length < 1) {
+      return [...squad].sort((a, b) => ownership(b) - ownership(a)).slice(0, 11);
+    }
+    let best: { xi: Array<Record<string, string>>; weight: number } = { xi: [], weight: -1 };
+    for (let def = 3; def <= 5; def += 1) {
+      for (let mid = 2; mid <= 5; mid += 1) {
+        for (let fwd = 1; fwd <= 3; fwd += 1) {
+          if (1 + def + mid + fwd !== 11) continue;
+          if (byPosition[2].length < def || byPosition[3].length < mid || byPosition[4].length < fwd) continue;
+          const xi = [byPosition[1][0], ...byPosition[2].slice(0, def), ...byPosition[3].slice(0, mid), ...byPosition[4].slice(0, fwd)];
+          const weight = xi.reduce((sum, row) => sum + ownership(row), 0);
+          if (weight > best.weight) best = { xi, weight };
+        }
+      }
+    }
+    return best.xi;
+  };
+
+  // The squad is carried as player ids; each gameweek's points come from that
+  // gameweek's own rows, so a player's score is never reused from another week.
+  let squad = targetSquad(byGw.get(gameweeks[0]) || []).map((row) => String(row.element));
+  let total = 0;
+  let transfers = 0;
+  for (const gw of gameweeks) {
+    const rows = byGw.get(gw) || [];
+    const byElement = new Map(rows.map((row) => [String(row.element), row]));
+    const target = targetSquad(rows).map((row) => String(row.element));
+    if (gw !== gameweeks[0]) {
+      const owned = new Set(squad);
+      let best: { sell: string; buy: string; gain: number } | null = null;
+      for (const buyId of target) {
+        if (owned.has(buyId)) continue;
+        const buy = byElement.get(buyId);
+        if (!buy) continue;
+        const position = positionOf(buy);
+        const sellId = squad
+          .filter((id) => {
+            const row = byElement.get(id);
+            return row ? positionOf(row) === position : false;
+          })
+          .sort((a, b) => ownership(byElement.get(a)!) - ownership(byElement.get(b)!))[0];
+        if (!sellId) continue;
+        const sell = byElement.get(sellId)!;
+        const spend = squad.reduce((sum, id) => sum + price(byElement.get(id) || buy), 0) - price(sell) + price(buy);
+        if (spend > BUDGET_FAIR) continue;
+        const club = clubOf(buy);
+        if (squad.filter((id) => id !== sellId && clubOf(byElement.get(id) || buy) === club).length >= 3) continue;
+        const gain = ownership(buy) - ownership(sell);
+        if (gain > 0 && (!best || gain > best.gain)) best = { sell: sellId, buy: buyId, gain };
+      }
+      if (best) {
+        squad = squad.map((id) => (id === best!.sell ? best!.buy : id));
+        transfers += 1;
+      }
+    }
+    const squadRows = squad.map((id) => byElement.get(id)).filter(Boolean) as Array<Record<string, string>>;
+    if (squadRows.length < 15) continue;
+    const xi = xiOf(squadRows);
+    const captain = xi.reduce((top, row) => (ownership(row) > ownership(top) ? row : top), xi[0]);
+    const gwPoints = xi.reduce((sum, row) => sum + num(row.total_points), 0) + num(captain?.total_points);
+    if (process.env.FAIR_DEBUG) console.error(gw, "xi", xi.length, "pts", gwPoints, "transfers", transfers);
+    total += gwPoints;
+  }
+  return { total, transfers };
+}
+
+/** Where the points went: our eleven and captain against the best legal
+ * eleven and best captain inside the very same fifteen, with hindsight. */
+function decompositionOf(rows: Array<Record<string, any>>) {
+  const sum = (pick: (row: Record<string, any>) => number) => rows.reduce((total, row) => total + pick(row), 0);
+  const xi = sum((row) => row.xiPoints || 0);
+  const captain = sum((row) => row.captainPoints || 0);
+  const oracleXi = sum((row) => row.oracleXiPoints || 0);
+  const oracleCaptain = sum((row) => row.oracleCaptainPoints || 0);
+  const bench = sum((row) => row.benchPoints || 0);
+  const captainHits = rows.filter((row) => (row.captainPoints || 0) === (row.bestInSquad || 0)).length;
+  return {
+    gameweeks: rows.length,
+    xiPoints: Math.round(xi),
+    captainPoints: Math.round(captain),
+    benchPoints: Math.round(bench),
+    oracleXiPoints: Math.round(oracleXi),
+    oracleCaptainPoints: Math.round(oracleCaptain),
+    xiLoss: Math.round(oracleXi - xi),
+    captainLoss: Math.round(oracleCaptain - captain),
+    captainHits,
+  };
 }
 
 async function main() {
@@ -504,6 +673,24 @@ async function main() {
       });
     }
 
+    // Optional: two-stage projection (start probability x points given start),
+    // fitted on seasons other than this one, saved by scripts/minutes_model.ts.
+    const minutesPath = process.argv.includes("--minutes")
+      ? process.argv[process.argv.indexOf("--minutes") + 1]
+      : null;
+    if (minutesPath) {
+      const saved = JSON.parse(fs.readFileSync(minutesPath, "utf8"));
+      const { expectedFromTwoStage, teamFormOf } = await import("./feature_study");
+      const twoStageModels = new Map<number, any>();
+      for (const [position, model] of Object.entries(saved.models)) twoStageModels.set(Number(position), model);
+      const minutesForm = teamFormOf(season);
+      setExpectedOverride((current, gw) =>
+        expectedFromTwoStage(current, gw, twoStageModels, minutesForm, (datasetForGw, targetGw) =>
+          shippedExpected(datasetForGw, targetGw, 0.7)
+        )
+      );
+    }
+
     const base: Strategy = { weightPer90: 0.7, minPriorStartShare: 0.2 };
     const rules: Strategy = {
       ...base,
@@ -583,15 +770,17 @@ async function main() {
           return sum + (match ? parseFloat(match[1]) : 0);
         }, 0) * 10) / 10,
         openingSquad: runs[0].initialSquad,
+        decomposition: decompositionOf(runs[0].rows),
       };
     });
 
     const template = templateSeason(season);
+    const fair = fairTemplate(season);
     output.push({
       season,
       gameweeks: lastGw,
       players: dataset.players.size,
-      template: { total: template.total },
+      template: { total: template.total, fairTotal: fair.total, fairTransfers: fair.transfers },
       results,
     });
   }

@@ -590,6 +590,40 @@ function buildInitialSquad(dataset: Dataset, expected: Map<number, number>, posi
       bestSquad = climbed;
     }
   }
+  // The climb stops as soon as the eleven stops improving, which can leave a
+  // chunk of the budget idle (2023-24 opened with 12.0m unspent). A real manager
+  // spends it: bench players score through autosubs and the bench boost, so the
+  // remaining money goes into bench quality without ever weakening the eleven.
+  const spendLeftover = (start: number[]): number[] => {
+    let current = [...start];
+    const xiValue = (ids: number[]) => bestXi(ids, expected, positionOf).value;
+    const benchValue = (ids: number[]) => {
+      const { xi } = bestXi(ids, expected, positionOf);
+      return ids.filter((id) => !xi.includes(id)).reduce((sum, id) => sum + (expected.get(id) || 0), 0);
+    };
+    const baseXi = xiValue(current);
+    for (let guard = 0; guard < 60; guard += 1) {
+      const price = totalPrice(current);
+      const currentBench = benchValue(current);
+      let best: { sell: number; buy: number; gain: number } | null = null;
+      for (const sell of current) {
+        const position = positionOf.get(sell) || 3;
+        for (const buy of pool[position]) {
+          if (current.includes(buy)) continue;
+          if (price - priceOf(sell) + priceOf(buy) > BUDGET) continue;
+          if (current.filter((id) => id !== sell && clubOf(id) === clubOf(buy)).length >= 3) continue;
+          const trial = current.map((id) => (id === sell ? buy : id));
+          if (xiValue(trial) < baseXi - 0.02) continue;
+          const gain = benchValue(trial) - currentBench;
+          if (gain > 0.02 && (!best || gain > best.gain)) best = { sell, buy, gain };
+        }
+      }
+      if (!best) break;
+      current = current.map((id) => (id === best!.sell ? best!.buy : id));
+    }
+    return current;
+  };
+  bestSquad = spendLeftover(bestSquad);
   return bestSquad;
 }
 
@@ -934,6 +968,12 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
     const actual = (id: number) => minutes.get(id)?.points || 0;
     for (const id of finalXi) gwPoints += actual(id);
     gwPoints += actual(captain);
+    // Kept for the selection decomposition: how many points the chosen eleven
+    // scored, how many the bench scored, and what the best legal eleven and the
+    // best captain inside this same squad would have scored with hindsight.
+    const xiPoints = finalXi.reduce((sum, id) => sum + actual(id), 0);
+    const benchPointsBase = bench.reduce((sum, id) => sum + actual(id), 0);
+    const bestInSquad = Math.max(...finalXi.map((id) => actual(id)));
 
     if (!usedChips.has("triple_captain") && chipThisGameweek === null) {
       const projectedCaptain =
@@ -986,6 +1026,12 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       cumulative,
       captain: dataset.players.get(captain)?.name || String(captain),
       captainPoints: actual(captain),
+      xiPoints,
+      benchPoints: benchPointsBase,
+      bestInSquad,
+      oracleXiPoints: oracleBest.value,
+      oracleCaptainPoints: Math.max(...oracleBest.xi.map((id) => actual(id)), 0),
+      captainExpected: (expected.get(captain) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(captain) || 3] || 1),
     });
 
     freeTransfers = Math.min(maxFreeTransfers, freeTransfers + 1);

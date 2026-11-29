@@ -64,6 +64,9 @@ interface Sample {
   position: number;
   target: number;
   features: Record<FeatureName, number>;
+  /** Minutes actually played in the predicted gameweek. Only used to build the
+   * minutes-security target, never as a feature. */
+  minutes?: number;
 }
 
 function mean(values: number[]): number {
@@ -208,7 +211,7 @@ export function buildSamples(season: string): Sample[] {
       if (!features) continue;
       const actual = dataset.live.get(gw)?.get(id);
       if (!actual) continue;
-      samples.push({ season, gw, id, position: player.position, target: actual.points, features });
+      samples.push({ season, gw, id, position: player.position, target: actual.points, features, minutes: actual.minutes });
     }
   }
   return samples;
@@ -235,6 +238,57 @@ export function expectedFromModel(
       continue;
     }
     out.set(id, Math.max(0, predict(model, { season: "", gw, id, position: player.position, target: 0, features })));
+  }
+  return out;
+}
+
+/** Feature vector for one player before gameweek `gw`, for callers outside this
+ * module (the minutes study). Returns null when there is too little history. */
+export function featuresBefore(
+  dataset: Dataset,
+  id: number,
+  player: { name: string; position: number; team: number; price: number },
+  gw: number,
+  form: Map<string, { gf: number; ga: number }>
+): Record<FeatureName, number> | null {
+  return featuresFor(dataset, id, player, gw, form);
+}
+
+export type FeatureVector = Record<FeatureName, number>;
+
+/**
+ * Two-stage projection: how likely is this player to start, and how many points
+ * does he score when he does? Expected points is the mixture of the start and
+ * substitute models weighted by the start probability, so a high scorer who is
+ * about to be benched no longer looks like a high scorer.
+ */
+export interface TwoStageModel {
+  start: Model;
+  givenStart: Model;
+  givenSub: Model;
+}
+
+export function expectedFromTwoStage(
+  dataset: Dataset,
+  gw: number,
+  models: Map<number, TwoStageModel>,
+  form: Map<string, { gf: number; ga: number }>,
+  fallback?: (dataset: Dataset, gw: number) => Map<number, number>
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const shipped = fallback ? fallback(dataset, gw) : null;
+  for (const [id, player] of dataset.players) {
+    const features = featuresFor(dataset, id, player, gw, form);
+    const model = models.get(player.position);
+    if (!features || !model) {
+      out.set(id, shipped ? shipped.get(id) || 0 : 0);
+      continue;
+    }
+    const sample: Sample = { season: "", gw, id, position: player.position, target: 0, features };
+    const probability = Math.max(0, Math.min(1, predict(model.start, sample)));
+    const started = Math.max(0, predict(model.givenStart, sample));
+    const subbed = Math.max(0, predict(model.givenSub, sample));
+    out.set(id, probability * started + (1 - probability) * subbed);
   }
   return out;
 }
