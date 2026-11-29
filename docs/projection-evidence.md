@@ -153,3 +153,45 @@ On the 2026-27 replay, which is observed rather than blind, the structural
 features take the total from 544 to 508 over GW1-11. The prior-season gain did
 not carry over. Recorded as it happened, not acted on: acting on it would mean
 tuning on the season that is supposed to be the test.
+
+## Which statistics carry signal (scripts/stat_study.ts)
+
+Two questions: how much rank information each shipped feature holds on its own,
+and whether dropping or adding one changes the held-out result. Fitted on two
+seasons, scored on the season after them, 6-6.7k player-gameweek rows.
+
+Held-out 2024-25, per-gameweek rank correlation of each statistic against the
+points it is meant to predict:
+
+| Statistic | Correlation |
+| --- | --- |
+| pointsPerGame5 | 0.237 |
+| fplExpectedPoints5 | 0.231 |
+| blankLast | -0.215 |
+| price | 0.209 |
+| minutesLast | 0.209 |
+| startShare5 | 0.190 |
+| pointsPer90_5 | 0.185 |
+| xgi90_5 | 0.164 |
+| bonus90_5 | 0.157 |
+
+Every candidate statistic outside the shipped list lands below those:
+goal involvement per 90 over five 0.172, start rate over three 0.168, bonus per
+90 over three 0.152, minutes trend 0.119, ownership change over one 0.061, xGI
+per 90 over three 0.000, fixture count 0.001. Shorter windows are not better than
+five.
+
+Multivariate, held-out 2024-25 (baseline correlation 0.363, error 2.13, top
+fifteen 4.93) and held-out 2023-24 (0.382, 2.17, 4.97):
+
+- Dropping any single shipped feature moves error by at most 0.02, and the
+  direction is not consistent between the two seasons. The features named as
+  worth removing in one season are different from the other.
+- Adding any candidate moves error by 0.00 and correlation by at most 0.001.
+  None is added.
+
+So the linear model is at its ceiling for this input set, and more of the same
+kind of feature is not where the remaining points are. That matches the two other
+structural attempts that failed: the gradient-boosted model (0.339 against 0.337)
+and the interaction terms (neutral). The next real gain has to come from a
+different input, not a different weighting of the ones available.
