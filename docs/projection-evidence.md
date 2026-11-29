@@ -251,3 +251,24 @@ So the honest read is: the level bias is real and the rule term fixes it, but th
 ordering is unchanged, and a season total built on an unchanged ordering is a coin
 flip - plus 200 on one season, minus 28 on another. It stays behind
 FPL_STRUCTURAL_DC and is not shipped as the default.
+
+## Building points from components (scripts/component_study.ts)
+
+Expected points assembled from the player's own five-match rates, priced under
+the current rules: appearance points, goals at the position's value, assists,
+clean-sheet chance times the position's clean-sheet value, saves over three,
+bonus, minus the goals-conceded penalty. Scored on 2025-26 GW21-38, against a
+ridge fitted on 2022-23 + 2023-24:
+
+| Build | Correlation | Error | Bias | Top fifteen |
+| --- | --- | --- | --- | --- |
+| Ridge | 0.320 | 2.14 | -0.36 | 4.48 |
+| Components only | 0.198 | 2.46 | +0.40 | 3.96 |
+| Ridge plus half the components | 0.306 | 2.76 | +1.29 | 4.53 |
+
+The component build gets the level roughly right and the ordering badly wrong:
+0.198 against 0.320. That is the opposite failure to the defensive-contribution
+term, which fixed the level and left the ordering alone. Mixing them helps
+neither. A hand-built component sum is not a substitute for the fitted model, and
+fitting each component separately is a much larger build whose only precedent
+here - the gradient-boosted model - did not beat the ridge.
