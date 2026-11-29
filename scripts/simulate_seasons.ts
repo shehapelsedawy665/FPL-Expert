@@ -25,10 +25,21 @@ import * as fs from "node:fs";
 import { bandPrior, PriorRates, seasonPrior } from "../services/xp_engine";
 import { blendExpected, Dataset, PlayerInfo, setSeasonWindow, setSeed, simulateSeason, Strategy } from "./simulate_v4";
 
-const DATA_ROOT = "/tmp/fpl_seasons";
+export const DATA_ROOT = "/tmp/fpl_seasons";
+
+/**
+ * The 2021-22 file predates the `starts` column, so a missing or empty value has
+ * to fall back to "played at least an hour" instead of counting as zero starts:
+ * zero starts drives the prior start share to its floor and hides every player
+ * who has a Premier League history behind the new arrivals.
+ */
+function startedThatMatch(row: Record<string, string>, minutes: number): number {
+  const raw = row.starts;
+  return raw === undefined || raw === "" ? (minutes >= 60 ? 1 : 0) : num(raw);
+}
 
 /** Minimal CSV reader: the fixtures file has quoted fields containing commas. */
-function parseCsv(path: string): Array<Record<string, string>> {
+export function parseCsv(path: string): Array<Record<string, string>> {
   const text = fs.readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   const rows: string[][] = [];
   let field = "";
@@ -114,7 +125,7 @@ function seasonTotals(
     };
     const minutes = num(row.minutes);
     entry.minutes += minutes;
-    entry.starts += row.starts === "" ? (minutes >= 60 ? 1 : 0) : num(row.starts);
+    entry.starts += startedThatMatch(row, minutes);
     // 2021-22 and earlier have no expected goals column; goals are the best
     // available stand-in there, and the prior only sets a starting rate.
     entry.xg += row.expected_goals ? num(row.expected_goals) : num(row.goals_scored);
@@ -140,7 +151,7 @@ function codesById(season: string): Map<number, string> {
   return map;
 }
 
-function loadSeason(season: string, previousSeason: string | null): Dataset {
+export function loadSeason(season: string, previousSeason: string | null): Dataset {
   const playersRaw = parseCsv(`${DATA_ROOT}/${season}/players_raw.csv`);
   const gwRows = parseCsv(`${DATA_ROOT}/${season}/merged_gw.csv`);
   const fixturesRaw = parseCsv(`${DATA_ROOT}/${season}/fixtures.csv`);
@@ -171,7 +182,7 @@ function loadSeason(season: string, previousSeason: string | null): Dataset {
     const sample = {
       round: gw,
       minutes: num(row.minutes),
-      starts: row.starts === "" ? (num(row.minutes) >= 60 ? 1 : 0) : num(row.starts),
+      starts: startedThatMatch(row, num(row.minutes)),
       expected_goals: row.expected_goals ? num(row.expected_goals) : num(row.goals_scored),
       expected_assists: row.expected_assists ? num(row.expected_assists) : num(row.assists),
       goals_scored: num(row.goals_scored),
@@ -239,6 +250,18 @@ function loadSeason(season: string, previousSeason: string | null): Dataset {
     }
   }
 
+  // Only players who were in the game at GW1 could be bought on the opening
+  // deadline. The file keeps January arrivals and their first-appearance price,
+  // which would otherwise make a mid-season signing look available in August.
+  for (const [id, player] of [...players]) {
+    const rows = history.get(id) || [];
+    if (!rows.some((row) => Number(row.round) === 1)) {
+      players.delete(id);
+      history.delete(id);
+      priors.delete(id);
+    }
+  }
+
   const fixturesByTeamGw = new Map<string, Array<{ opponent: number; is_home: boolean; difficulty: number }>>();
   for (const fixture of fixturesRaw) {
     const gw = Number(fixture.event);
@@ -265,7 +288,16 @@ function loadSeason(season: string, previousSeason: string | null): Dataset {
  * manager's behaviour and needs no hindsight.
  */
 function templateSeason(season: string): { total: number; rows: Array<{ gw: number; points: number }> } {
-  const gwRows = parseCsv(`${DATA_ROOT}/${season}/merged_gw.csv`);
+  return templateFromRows(parseCsv(`${DATA_ROOT}/${season}/merged_gw.csv`));
+}
+
+/**
+ * The template benchmark, separated from the file read so a test can hand it
+ * rewritten rows and prove which columns it is allowed to look at.
+ */
+export function templateFromRows(
+  gwRows: Array<Record<string, string>>
+): { total: number; rows: Array<{ gw: number; points: number }> } {
   const byGw = new Map<number, Array<Record<string, string>>>();
   for (const row of gwRows) {
     const gw = Number(row.round || row.GW);
@@ -329,6 +361,41 @@ async function main() {
     "2024-25": "2023-24",
     "2021-22": "2020-21",
   };
+
+  if (process.argv.includes("--pool")) {
+    // Diagnostic: what the squad builder actually sees at GW1, so a bad opening
+    // squad can be traced to a specific rate instead of guessed at.
+    const dataset = loadSeason(seasons[0], previous[seasons[0]] || null);
+    const lastGw = Math.max(...[...dataset.live.keys()]);
+    setSeasonWindow(lastGw, [1, 2, 3, 4, 5, 6], Array.from({ length: lastGw - 6 }, (_u, index) => index + 7));
+    const expected = blendExpected(dataset, 1, 0.7, false, 1);
+    const ranked = [...dataset.players.entries()]
+      .map(([id, player]) => ({ id, ...player, expected: expected.get(id) || 0, prior: dataset.priors.get(id) }))
+      .sort((a, b) => b.expected - a.expected)
+      .slice(0, 25);
+    for (const entry of ranked) {
+      console.error(
+        `${entry.expected.toFixed(2)}  ${entry.name}  pos ${entry.position}  ${(entry.price / 10).toFixed(1)}m  start ${entry.prior?.startShare?.toFixed(2)}  xg90 ${entry.prior?.xg90?.toFixed(2)}  xa90 ${entry.prior?.xa90?.toFixed(2)}`
+      );
+    }
+    const byPosition = new Map<number, number[]>();
+    for (const [id, player] of dataset.players) {
+      const value = expected.get(id) || 0;
+      byPosition.set(player.position, [...(byPosition.get(player.position) || []), value]);
+    }
+    for (const [id, player] of dataset.players) {
+      if (!/^(Kane|Salah|Son|De Bruyne|Alexander-Arnold|Haaland|Darwin)$/.test(player.name)) continue;
+      const prior = dataset.priors.get(id);
+      console.error(
+        `named ${player.name} pos ${player.position} ${(player.price / 10).toFixed(1)}m expected ${(expected.get(id) || 0).toFixed(2)} start ${prior?.startShare?.toFixed(2)} xg90 ${prior?.xg90?.toFixed(2)} xa90 ${prior?.xa90?.toFixed(2)} bonus90 ${prior?.bonus90?.toFixed(2)}`
+      );
+    }
+    for (const [position, values] of [...byPosition.entries()].sort()) {
+      const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+      console.error(`pos ${position}: n ${values.length} mean ${mean.toFixed(2)} max ${Math.max(...values).toFixed(2)}`);
+    }
+    return;
+  }
 
   if (process.argv.includes("--leakcheck")) {
     // Same point-in-time check as the live run, repeated on each completed

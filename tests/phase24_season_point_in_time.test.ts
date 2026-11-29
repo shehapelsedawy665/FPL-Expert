@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bandPrior } from "../services/xp_engine";
-import { Dataset, setSeasonWindow, setSeed, simulateSeason, Strategy } from "../scripts/simulate_v4";
+import { blendExpected, Dataset, setSeasonWindow, setSeed, simulateSeason, Strategy } from "../scripts/simulate_v4";
+import { templateFromRows } from "../scripts/simulate_seasons";
 
 /**
  * The season harness must decide gameweek g from data before g only. This test
@@ -158,5 +159,87 @@ describe("season harness is point in time", () => {
     const base = run(buildDataset());
     const rewritten = run(withRewrittenResults(buildDataset(), 1, 5));
     expect(decisionsUpTo(rewritten, 2)).not.toEqual(decisionsUpTo(base, 2));
+  });
+});
+
+describe("template benchmark inputs", () => {
+  /** One season of rows, in the shape the history file uses. */
+  function templateRows(): Array<Record<string, string>> {
+    const rows: Array<Record<string, string>> = [];
+    const positions = ["GK", "DEF", "MID", "FWD"];
+    for (let gw = 1; gw <= 6; gw += 1) {
+      for (let index = 0; index < 20; index += 1) {
+        rows.push({
+          element: String(index + 1),
+          round: String(gw),
+          GW: String(gw),
+          position: positions[index % 4],
+          selected: String(1000 - index * 10),
+          total_points: String((index + gw) % 7),
+          minutes: "90",
+        });
+      }
+    }
+    return rows;
+  }
+
+  /** Rewrite one column for every gameweek from `fromGw` onward. */
+  function rewrite(
+    rows: Array<Record<string, string>>,
+    fromGw: number,
+    column: "selected" | "total_points",
+    transform: (value: number) => number
+  ): Array<Record<string, string>> {
+    return rows.map((row) =>
+      Number(row.round) >= fromGw ? { ...row, [column]: String(transform(Number(row[column]))) } : row
+    );
+  }
+
+  const upTo = (result: { rows: Array<{ gw: number; points: number }> }, gw: number) =>
+    result.rows.filter((row) => row.gw <= gw);
+
+  it("ignores the points of the gameweek it is scoring and later", () => {
+    // Ownership is known at the deadline; the points of that gameweek are the
+    // outcome, so rewriting them may not change which squad was owned.
+    const base = templateFromRows(templateRows());
+    const rewritten = templateFromRows(rewrite(templateRows(), 3, "total_points", (value) => value * 9));
+    expect(upTo(rewritten, 2)).toEqual(upTo(base, 2));
+  });
+
+  it("ignores later ownership when it picks an earlier gameweek", () => {
+    const base = templateFromRows(templateRows());
+    const rewritten = templateFromRows(rewrite(templateRows(), 4, "selected", (value) => value + 5000));
+    expect(upTo(rewritten, 3)).toEqual(upTo(base, 3));
+  });
+
+  it("does move when the ownership of that gameweek changes", () => {
+    // Positive control: the comparison can see a change in the column that is
+    // supposed to matter.
+    const base = templateFromRows(templateRows());
+    const rewritten = templateFromRows(rewrite(templateRows(), 1, "selected", (value) => 1000 - value));
+    expect(upTo(rewritten, 1)).not.toEqual(upTo(base, 1));
+  });
+});
+
+describe("season features are point in time", () => {
+  it("projects gameweek g identically whether or not g and later exist", () => {
+    const dataset = buildDataset();
+    const truncated: Dataset = {
+      ...dataset,
+      history: new Map(
+        [...dataset.history].map(([id, rows]) => [id, rows.filter((row) => Number(row.round) < 4)])
+      ),
+    };
+    const full = blendExpected(dataset, 4, 0.7, false, 4);
+    const cut = blendExpected(truncated, 4, 0.7, false, 4);
+    for (const [id, value] of full) expect(cut.get(id)).toBeCloseTo(value, 9);
+  });
+
+  it("moves when the cutoff is deliberately pushed into the future", () => {
+    const dataset = buildDataset();
+    const honest = blendExpected(dataset, 4, 0.7, false, 4);
+    const leaked = blendExpected(dataset, 4, 0.7, false, 6);
+    const moved = [...honest].some(([id, value]) => Math.abs((leaked.get(id) || 0) - value) > 1e-9);
+    expect(moved).toBe(true);
   });
 });
