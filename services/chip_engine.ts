@@ -307,6 +307,17 @@ export interface ChipContext {
   captain_points: number;
   best_xi_points: number | null;
   best_squad_points: number | null;
+  /**
+   * Fixture facts, when the caller has them. A chip is scored on the squad the
+   * manager actually holds this gameweek, and a player with no fixture scores
+   * nothing whatever his projection says, so these override the projection.
+   */
+  captain_has_fixture?: boolean;
+  starting_xi_without_fixture?: number;
+  bench_without_fixture?: number;
+  /** Gameweek before which a wildcard rebuild is meaningless: before any match
+   * has been played there is nothing but priors to rebuild on. */
+  wildcard_earliest_gw?: number;
 }
 
 export interface ChipRecommendation {
@@ -397,10 +408,35 @@ export function evaluateChips(context: ChipContext): ChipRecommendation[] {
       )} xPts against your ${context.current_xi_points.toFixed(1)}.`;
     }
 
+    // Fixture gates. These come after the gain because a projection is an
+    // average over players who may not play at all this gameweek.
+    let status = statusFor(chip, gain);
+    const blanks = (count: number | undefined) => (Number.isFinite(count) ? Math.max(0, Number(count)) : 0);
+
+    if (chip === "TRIPLE_CAPTAIN" && context.captain_has_fixture === false) {
+      status = "SAVE";
+      reason = `Your captain has no fixture this gameweek, so tripling him adds nothing.`;
+    } else if (chip === "BENCH_BOOST" && blanks(context.bench_without_fixture) > 0) {
+      const missing = blanks(context.bench_without_fixture);
+      status = "SAVE";
+      reason = `${missing} of your bench ${missing === 1 ? "has" : "have"} no fixture this gameweek, so the bench cannot score in full.`;
+    } else if (chip === "FREE_HIT" && blanks(context.starting_xi_without_fixture) >= 3) {
+      const missing = blanks(context.starting_xi_without_fixture);
+      status = "PLAY_NOW";
+      reason = `${missing} of your eleven have no fixture this gameweek, which is what the free hit is for.`;
+    } else if (
+      chip === "WILDCARD" &&
+      Number.isFinite(context.wildcard_earliest_gw) &&
+      context.gameweek < Number(context.wildcard_earliest_gw)
+    ) {
+      status = "SAVE";
+      reason = `A wildcard before GW${context.wildcard_earliest_gw} rebuilds on last season's numbers alone, so it waits.`;
+    }
+
     return {
       chip,
       label,
-      status: statusFor(chip, gain),
+      status,
       available: true,
       used_events: usedEvents,
       estimated_gain: gain,

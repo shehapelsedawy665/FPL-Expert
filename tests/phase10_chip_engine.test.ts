@@ -222,4 +222,65 @@ describe("evaluateChips", () => {
     expect(summary.play_now.map((chip) => chip.chip)).toContain("FREE_HIT");
     expect(summary.play_now.map((chip) => chip.chip)).toContain("WILDCARD");
   });
+
+  it("refuses to triple a captain with no fixture", () => {
+    const [, , , tripleCaptain] = evaluateChips({
+      gameweek: 13,
+      availability: deriveChipAvailability(null, 13),
+      current_xi_points: 50,
+      bench_points: 3,
+      captain_points: 9,
+      best_xi_points: 52,
+      best_squad_points: 52,
+      captain_has_fixture: false,
+    });
+    expect(tripleCaptain.status).toBe("SAVE");
+    expect(tripleCaptain.reason).toContain("no fixture");
+  });
+
+  it("refuses the bench boost when part of the bench has no fixture", () => {
+    const [, , benchBoost] = evaluateChips({
+      gameweek: 13,
+      availability: deriveChipAvailability(null, 13),
+      current_xi_points: 50,
+      bench_points: 14,
+      captain_points: 6,
+      best_xi_points: 52,
+      best_squad_points: 52,
+      bench_without_fixture: 2,
+    });
+    expect(benchBoost.status).toBe("SAVE");
+    expect(benchBoost.reason).toContain("2 of your bench");
+  });
+
+  it("plays the free hit when three of the eleven have no fixture", () => {
+    const [, freeHit] = evaluateChips({
+      gameweek: 13,
+      availability: deriveChipAvailability(null, 13),
+      current_xi_points: 50,
+      bench_points: 3,
+      captain_points: 6,
+      best_xi_points: 52,
+      best_squad_points: 52,
+      starting_xi_without_fixture: 3,
+    });
+    expect(freeHit.status).toBe("PLAY_NOW");
+    expect(freeHit.reason).toContain("free hit is for");
+  });
+
+  it("holds the wildcard before the gameweek it is willing to rebuild in", () => {
+    const [wildcard] = evaluateChips({
+      gameweek: 2,
+      availability: deriveChipAvailability(null, 2),
+      current_xi_points: 50,
+      bench_points: 3,
+      captain_points: 6,
+      best_xi_points: 80,
+      best_squad_points: 90,
+      wildcard_earliest_gw: 4,
+    });
+    expect(wildcard.status).toBe("SAVE");
+    expect(wildcard.reason).toContain("GW4");
+  });
 });
+

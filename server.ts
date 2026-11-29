@@ -344,6 +344,17 @@ async function buildChipReport(
     bestSquadPoints = Number((bestSquad.points * scaleFactor).toFixed(2));
   }
 
+  // Fixture facts for the chip gates: a player with no fixture scores nothing
+  // whatever his projection says, so the chips are judged on this gameweek's
+  // fixtures and not on a season average.
+  const startingXi = Array.isArray(decisionEngine.starting_xi) ? decisionEngine.starting_xi : [];
+  const benchList = [
+    decisionEngine.bench_goalkeeper,
+    ...(Array.isArray(decisionEngine.ordered_outfield_bench) ? decisionEngine.ordered_outfield_bench : []),
+  ].filter(Boolean);
+  const withoutFixture = (list: any[]): number =>
+    list.filter((player: any) => player && Number(player.fixtures_count) === 0).length;
+
   const rawRecommendations = evaluateChips({
     gameweek: currentGameweek,
     availability,
@@ -352,6 +363,13 @@ async function buildChipReport(
     captain_points: captainPoints,
     best_xi_points: bestXiPoints,
     best_squad_points: bestSquadPoints,
+    captain_has_fixture:
+      decisionEngine.captain && decisionEngine.captain.fixtures_count !== undefined
+        ? Number(decisionEngine.captain.fixtures_count) > 0
+        : undefined,
+    starting_xi_without_fixture: withoutFixture(startingXi),
+    bench_without_fixture: withoutFixture(benchList),
+    wildcard_earliest_gw: 4,
   });
 
   // Template-ready labels so the views stay logic-free.
