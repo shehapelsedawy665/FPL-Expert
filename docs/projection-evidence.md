@@ -294,3 +294,50 @@ Three gameweeks is worse by 35 on average and five by 18, and the two seasons
 disagree in sign at both settings. The single-gameweek rule stays. The
 approximation is also thin: it knows nothing about who else will be available
 later, about free transfers rolling, or about a chip landing inside the horizon.
+
+## Recency weighting (scripts/recency_study.ts)
+
+Fitted on 2022-23 and 2023-24 with the later season weighted up, scored on
+2024-25 and 2025-26. If newer seasons mattered more, the held-out seasons should
+improve as the weight rises.
+
+| Weight on 2023-24 | 2024-25 correlation / error / top fifteen | 2025-26 correlation / error / top fifteen |
+| --- | --- | --- |
+| 1 | 0.359 / 2.11 / 5.00 | 0.315 / 2.17 / 4.73 |
+| 2 | 0.362 / 2.11 / 4.82 | 0.318 / 2.16 / 4.91 |
+| 3 | 0.360 / 2.11 / 4.82 | 0.317 / 2.17 / 4.80 |
+| 5 | 0.358 / 2.11 / 4.74 | 0.313 / 2.17 / 4.71 |
+| 8 | 0.355 / 2.11 / 4.73 | 0.309 / 2.17 / 4.74 |
+
+Rank correlation moves by three thousandths at best and turns down past a weight
+of three. Through the season harness at weight 2: 2024-25 2193.5 to 2169.5,
+2025-26 1754 to 1806. The two seasons disagree in sign, so it is noise. Not
+shipped.
+
+## Bookmaker odds as a clean-sheet estimate (scripts/odds_study.ts)
+
+Free odds from football-data.co.uk: B365 match prices and the over/under 2.5 line,
+converted to goal expectations by solving a Poisson model for the total and the
+split, then read as the chance the opponent fails to score. Calibration on the
+seasons used: implied 0.242 against 0.234 actual clean sheets in 2024-25, and
+0.262 against 0.255 in 2025-26.
+
+For keepers and defenders, per-gameweek rank correlation against their points:
+
+| Season | Our structural estimate | Odds |
+| --- | --- | --- |
+| 2024-25 | 0.153 | 0.204 |
+| 2025-26 | 0.137 | 0.163 |
+
+The odds are the better single signal. In the fitted model they are redundant
+anyway, because team form and fixture difficulty already carry most of what they
+say:
+
+| Season | Without | Added | Replacing our estimate |
+| --- | --- | --- | --- |
+| 2024-25 | 0.363 / 2.13 / 4.93 | 0.365 / 2.13 / 4.88 | 0.364 / 2.13 / 4.83 |
+| 2025-26 | 0.323 / 2.18 / 4.56 | 0.324 / 2.18 / 4.66 | 0.324 / 2.18 / 4.64 |
+
+No setting wins both seasons on both measures, so the odds stay out of the model.
+Worth keeping the scraper in mind for the one place they would clearly help: a
+gameweek where our own team-form estimate is thin, which is the opening weeks.
