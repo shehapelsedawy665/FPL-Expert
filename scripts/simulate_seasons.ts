@@ -491,9 +491,17 @@ async function main() {
       const models = new Map<number, any>();
       for (const [position, model] of Object.entries(saved.models)) models.set(Number(position), model);
       const form = teamFormOf(season);
-      setExpectedOverride((current, gw) =>
-        expectedFromModel(current, gw, models, form, (datasetForGw, targetGw) => shippedExpected(datasetForGw, targetGw, 0.7))
-      );
+      const blend = process.argv.includes("--blend")
+        ? Math.max(0, Math.min(1, Number(process.argv[process.argv.indexOf("--blend") + 1])))
+        : 1;
+      setExpectedOverride((current, gw) => {
+        const model = expectedFromModel(current, gw, models, form, (datasetForGw, targetGw) => shippedExpected(datasetForGw, targetGw, 0.7));
+        if (blend >= 1) return model;
+        const shipped = shippedExpected(current, gw, 0.7);
+        const mixed = new Map<number, number>();
+        for (const [id, value] of model) mixed.set(id, blend * value + (1 - blend) * (shipped.get(id) || 0));
+        return mixed;
+      });
     }
 
     const base: Strategy = { weightPer90: 0.7, minPriorStartShare: 0.2 };
@@ -505,12 +513,40 @@ async function main() {
       wildcardEarliestGw: 4,
       freeHitThreshold: 4,
     };
+    // Reactive chip thresholds can be overridden from the command line so a grid
+    // can be swept without editing the file. Every one of them is a gain the
+    // squad itself produces at that gameweek, never a calendar date.
+    const argValue = (flag: string): number | null => {
+      if (!process.argv.includes(flag)) return null;
+      const value = Number(process.argv[process.argv.indexOf(flag) + 1]);
+      return Number.isFinite(value) ? value : null;
+    };
+    for (const [flag, key] of [
+      ["--tc", "tripleCaptainThreshold"],
+      ["--bb", "benchBoostThreshold"],
+      ["--wc", "wildcardGainThreshold"],
+      ["--wc-from", "wildcardEarliestGw"],
+      ["--fh", "freeHitThreshold"],
+      ["--chip-from", "chipEarliestGw"],
+    ] as Array<[string, keyof Strategy]>) {
+      const value = argValue(flag);
+      if (value !== null) (rules as any)[key] = value;
+    }
+    if (process.argv.includes("--reactive")) {
+      // Reactive only: no chip may be pinned to a gameweek, and the wildcard may
+      // not fire in the opening gameweek when nothing has been learned yet.
+      rules.wildcardGw = null;
+      if (argValue("--wc-from") === null) rules.wildcardEarliestGw = 2;
+    }
+
     const variants: Array<{ label: string; strategy: Strategy }> = [
       { label: "no chips", strategy: { ...base } },
       { label: "chips, rules as shipped", strategy: { ...rules } },
       { label: "chips, wildcard fixed GW4", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 4 } },
       { label: "chips, wildcard fixed GW6", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 6 } },
       { label: "chips, wildcard fixed GW8", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 8 } },
+      { label: "chips, wildcard fixed GW10", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 10 } },
+      { label: "chips, wildcard fixed GW12", strategy: { ...rules, wildcardGainThreshold: null, wildcardGw: 12 } },
     ];
 
     // Variants can be run in separate processes (one per core) so a season

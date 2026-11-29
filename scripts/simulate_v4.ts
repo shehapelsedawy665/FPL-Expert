@@ -82,6 +82,8 @@ export interface Strategy {
   minPriorStartShare?: number | null;
   tripleCaptainGw?: number | null;
   tripleCaptainThreshold?: number | null;
+  /** No chip may fire before this gameweek: the squad has not been observed yet. */
+  chipEarliestGw?: number;
   benchBoostGw?: number | null;
   benchBoostThreshold?: number | null;
   freeHitGw?: number | null;
@@ -783,6 +785,9 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
     let chipThisGameweek: string | null = null;
 
     const fixturesThisGw = (team: number): boolean => (dataset.fixturesByTeamGw.get(`${team}-${gw}`) || []).length > 0;
+    // A chip is a decision about a squad that has actually played. Before the
+    // window opens there is nothing to react to, so every rule below is gated.
+    const chipWindowOpen = gw >= (strategy.chipEarliestGw ?? 1);
 
     if (!usedChips.has("wildcard") && chipThisGameweek === null) {
       const before = bestXi(squad, expected, positionOf).value;
@@ -861,6 +866,7 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       const blanks = squad.filter((id) => !fixturesThisGw(dataset.players.get(id)?.team || 0)).length;
       const fixed = strategy.freeHitGw === gw;
       const rule =
+        chipWindowOpen &&
         strategy.freeHitThreshold !== null &&
         strategy.freeHitThreshold !== undefined &&
         blanks >= strategy.freeHitThreshold;
@@ -931,6 +937,8 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         (expected.get(captain) || 0) * (POSITION_CAPTAIN_MULTIPLIER[positionOf.get(captain) || 3] || 1);
       const fixed = strategy.tripleCaptainGw === gw;
       const rule =
+        chipWindowOpen &&
+        fixturesThisGw(clubOf(captain)) &&
         strategy.tripleCaptainThreshold !== null &&
         strategy.tripleCaptainThreshold !== undefined &&
         projectedCaptain >= strategy.tripleCaptainThreshold;
@@ -946,6 +954,10 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
       const benchProjection = bench.reduce((sum, id) => sum + (expected.get(id) || 0), 0);
       const fixed = strategy.benchBoostGw === gw;
       const rule =
+        chipWindowOpen &&
+        // The bench boost only pays if the bench actually plays: all fifteen
+        // need a fixture in this gameweek.
+        squad.every((id) => fixturesThisGw(clubOf(id))) &&
         strategy.benchBoostThreshold !== null &&
         strategy.benchBoostThreshold !== undefined &&
         benchProjection >= strategy.benchBoostThreshold;
