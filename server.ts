@@ -1601,7 +1601,11 @@ async function buildLeagueComparisons(teamId: number): Promise<LeagueComparison[
 
   const comparisons: LeagueComparison[] = [];
   for (const league of mine) {
-    const rows = await fetchClassicLeagueStandings(Number(league.id));
+    // Paged: a big league (150+ members) puts the manager's row on page 2 or 3.
+    const rows = await fetchClassicLeagueStandings(Number(league.id), {
+      entryId: teamId,
+      entryRank: league.entry_rank ?? null,
+    });
     if (rows.length === 0) continue;
     comparisons.push(buildLeagueComparison(league, rows, teamId));
   }

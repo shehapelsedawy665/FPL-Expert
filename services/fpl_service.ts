@@ -844,20 +844,86 @@ export async function fetchEntryLeagues(teamId: number): Promise<Record<string, 
   return leagues && typeof leagues === "object" ? leagues : {};
 }
 
+export const LEAGUE_STANDINGS_PAGE_SIZE = 50;
+export const LEAGUE_STANDINGS_MAX_PAGES = 10;
+
+export interface LeagueStandingsOptions {
+  /** When set, keep paging until this entry shows up so big leagues still rank the manager. */
+  entryId?: number;
+  /** Hint from the entry payload (entry_rank) to start near the manager's page. */
+  entryRank?: number | null;
+  maxPages?: number;
+}
+
+function standingsPageUrl(leagueId: number, page: number): string {
+  const base = FPL_LEAGUE_STANDINGS_URL.replace("{league_id}", String(leagueId));
+  return page > 1 ? `${base}?page_standings=${page}` : base;
+}
+
+async function fetchStandingsPage(
+  leagueId: number,
+  page: number
+): Promise<{ rows: Array<Record<string, any>>; hasNext: boolean }> {
+  const payload = await fetchJson(standingsPageUrl(leagueId, page), "the FPL league service");
+  const rows = Array.isArray(payload?.standings?.results) ? payload.standings.results : [];
+  return { rows, hasNext: Boolean(payload?.standings?.has_next) };
+}
+
+/**
+ * League standings, following the API's pagination.
+ *
+ * The API returns 50 rows per page. Without an entryId only the first page is
+ * read; with one, extra pages are pulled until the manager's row is found, so a
+ * 150-member league can still show his rank instead of "not ranked".
+ */
 export async function fetchClassicLeagueStandings(
-  leagueId: number
+  leagueId: number,
+  options: LeagueStandingsOptions = {}
 ): Promise<Array<Record<string, any>>> {
   if (!Number.isFinite(leagueId) || leagueId <= 0) return [];
-  const cacheKey = `league-standings:${leagueId}`;
+
+  const entryId = Number(options.entryId) || 0;
+  const maxPages = Math.max(
+    1,
+    Math.min(Number(options.maxPages) || LEAGUE_STANDINGS_MAX_PAGES, LEAGUE_STANDINGS_MAX_PAGES)
+  );
+  const cacheKey = `league-standings:${leagueId}:${entryId || 0}`;
   const cached = responseCache.get(cacheKey);
   if (cached) return cached;
-  const url = FPL_LEAGUE_STANDINGS_URL.replace("{league_id}", String(leagueId));
+
+  const rankHint = Number(options.entryRank);
+  const hintPage =
+    entryId && Number.isFinite(rankHint) && rankHint > 0
+      ? Math.min(Math.ceil(rankHint / LEAGUE_STANDINGS_PAGE_SIZE), maxPages)
+      : 1;
+
+  // Page 1 always, so the leader (and the gap to the top) is known even when
+  // the manager's own row sits on page 3 of a big league.
+  const order: number[] = [1];
+  if (entryId) {
+    for (let page = hintPage; page <= maxPages; page += 1) {
+      if (!order.includes(page)) order.push(page);
+    }
+  }
+
+  const seen = new Set<number>();
+  const collected: Array<Record<string, any>> = [];
   try {
-    const payload = await fetchJson(url, "the FPL league service");
-    const rows = Array.isArray(payload?.standings?.results) ? payload.standings.results : [];
-    responseCache.set(cacheKey, rows);
-    return rows;
+    for (const page of order) {
+      const { rows, hasNext } = await fetchStandingsPage(leagueId, page);
+      for (const row of rows) {
+        const key = Number(row?.entry) || 0;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        collected.push(row);
+      }
+      if (!entryId) break;
+      if (rows.some((row) => Number(row?.entry) === entryId)) break;
+      if (!hasNext) break;
+    }
+    if (collected.length > 0) responseCache.set(cacheKey, collected);
+    return collected;
   } catch {
-    return [];
+    return collected;
   }
 }
