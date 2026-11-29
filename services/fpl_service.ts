@@ -793,6 +793,50 @@ export async function fetchTeamHistory(teamId: number): Promise<Record<string, a
   }
 }
 
+export const FPL_EVENT_LIVE_URL =
+  "https://fantasy.premierleague.com/api/event/{gameweek}/live/";
+
+export interface LiveElementStat {
+  points: number;
+  minutes: number;
+  bonus: number;
+}
+
+/**
+ * Per-player points for one gameweek while it is being played. Public data.
+ * Returns an empty map on failure so a page can still render.
+ */
+export async function fetchEventLive(
+  gameweek: number
+): Promise<Record<number, LiveElementStat>> {
+  if (!Number.isFinite(gameweek) || gameweek <= 0) return {};
+
+  const cacheKey = `event-live:${gameweek}`;
+  const cached = responseCache.get(cacheKey);
+  if (cached) return cached;
+
+  const url = FPL_EVENT_LIVE_URL.replace("{gameweek}", String(gameweek));
+  try {
+    const payload = await fetchJson(url, "the FPL live scores service");
+    const elements = Array.isArray(payload?.elements) ? payload.elements : [];
+    const stats: Record<number, LiveElementStat> = {};
+    for (const element of elements) {
+      const id = Number(element?.id);
+      if (!Number.isFinite(id)) continue;
+      const raw = element?.stats || {};
+      stats[id] = {
+        points: Number(raw.total_points) || 0,
+        minutes: Number(raw.minutes) || 0,
+        bonus: Number(raw.bonus) || 0,
+      };
+    }
+    responseCache.set(cacheKey, stats);
+    return stats;
+  } catch {
+    return {};
+  }
+}
+
 export const FPL_ENTRY_TRANSFERS_URL =
   "https://fantasy.premierleague.com/api/entry/{team_id}/transfers/";
 

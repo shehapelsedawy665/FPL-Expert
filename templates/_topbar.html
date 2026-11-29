@@ -5,6 +5,7 @@
     <a href="{{ url_for('my_team') }}{% if team_id %}?team_id={{ team_id }}{% endif %}">My Team</a>
     <a href="{{ url_for('press_room') }}">Press Room</a>
     <a href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Leagues</a>
+    <a href="/live{% if team_id %}?team_id={{ team_id }}{% endif %}">Live</a>
     <a href="{{ url_for('expert_hub') }}">Expert Hub</a>
   </nav>
   {% if next_event %}

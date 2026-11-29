@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live · FPL Expert</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    {% include "_topbar.html" %}
+    <main class="players-page">
+      <header class="players-header">
+        <a class="brand-link" href="{{ url_for('home') }}">FPL Expert</a>
+        <div>
+          <div class="eyebrow">{% if is_live %}LIVE NOW{% else %}LAST GAMEWEEK{% endif %}</div>
+          <h1>Gameweek {{ gameweek }}</h1>
+          <p class="page-intro">
+            {% if is_live %}Points update as the matches are played.{% else %}This gameweek is finished, so these are the final numbers.{% endif %}
+            Projections use each player's season average and are a running estimate, not a promise.
+          </p>
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="status-panel error-panel" role="alert"><strong>Live scores unavailable</strong><p>{{ error }}</p></section>
+      {% endif %}
+
+      {% if not team_id %}
+        <section class="chip-panel">
+          <p class="chip-intro">Open My Team once with your FPL Team ID, then come back here.</p>
+        </section>
+      {% endif %}
+
+      {% if me %}
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div>
+              <div class="eyebrow">YOUR TEAM</div>
+              <h2>{{ me.total }} points</h2>
+            </div>
+            <span class="chip-basis">projected {{ me.projected_total }}</span>
+          </div>
+          <p class="chip-intro">
+            {{ me.played_count }} players have played{% if me.to_play_count %}, {{ me.to_play_count }} still to play{% endif %}.
+            Captain returned {{ me.captain_points }} points. Bench: {{ me.bench_points }}.
+          </p>
+          <div class="league-rows">
+            <div class="league-row league-head"><span>Pos</span><span>Player</span><span>Team</span><span>Pts</span><span>Min</span><span>x</span></div>
+            {% for player in me.players %}
+              <div class="league-row{% if player.is_captain %} league-you{% endif %}">
+                <span>{{ player.position }}</span>
+                <span>{{ player.name }}{% if player.is_captain %} (C){% endif %}</span>
+                <span>{{ player.team }}</span>
+                <span>{{ player.points }}</span>
+                <span>{{ player.minutes }}</span>
+                <span>{% if player.multiplier > 0 %}x{{ player.multiplier }}{% else %}bench{% endif %}</span>
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if table|length %}
+        <section class="chip-panel">
+          <div class="section-heading">
+            <div>
+              <div class="eyebrow">MINI-LEAGUE</div>
+              <h2>{{ league_name }}</h2>
+            </div>
+            <span class="chip-basis">{{ table|length }} teams</span>
+          </div>
+          <div class="league-rows">
+            <div class="league-row league-head"><span>#</span><span>Team</span><span>Manager</span><span>Pts</span><span>Proj</span><span>vs you</span></div>
+            {% for row in table %}
+              {% set index = loop.index %}
+              <div class="league-row{% if me and row.entry_id == me.entry_id %} league-you{% endif %}">
+                <span>{{ index }}</span>
+                <span>{% if row.entry_id %}<a href="/rival/{{ row.entry_id }}{% if team_id %}?team_id={{ team_id }}{% endif %}">{{ row.team_name }}</a>{% else %}{{ row.team_name }}{% endif %}</span>
+                <span>{{ row.manager_name }}</span>
+                <span>{{ row.total }}</span>
+                <span>{{ row.projected_total }}</span>
+                <span>{% if me %}{% if row.entry_id == me.entry_id %}—{% else %}{{ row.total - me.total }}{% endif %}{% else %}—{% endif %}</span>
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      <p class="page-footer-note">
+        <a class="brand-link" href="/leagues{% if team_id %}?team_id={{ team_id }}{% endif %}">Your leagues</a>
+      </p>
+    </main>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>

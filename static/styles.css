@@ -1897,7 +1897,13 @@ p {
     width: 100%;
     gap: 0.75rem;
     overflow-x: auto;
+    flex-wrap: nowrap;
     padding-bottom: 0.15rem;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .topbar-nav a {
+    white-space: nowrap;
   }
 
   .topbar-deadline {

@@ -9,6 +9,7 @@ import {
   fetchEntryLeagues,
   fetchClassicLeagueStandings,
   fetchEntryTransfers,
+  fetchEventLive,
   fetchTeamPicks,
   fetchTeamEntry,
   getNextEvent,
@@ -91,6 +92,14 @@ import {
   buildRivalComparison,
   type PlayerLookup,
 } from "./services/rival_service";
+import {
+  LIVE_SERVICE_VERSION,
+  elementsStillToPlay,
+  scoreLiveSquad,
+  sortLiveTable,
+  teamsStillToPlay,
+  type LiveLookup,
+} from "./services/live_service";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1805,6 +1814,182 @@ app.get("/api/rival/:entry_id", async (req: Request, res: Response) => {
     res.json({ version: RIVAL_SERVICE_VERSION, comparison });
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Could not load that team" });
+  }
+});
+
+// ============================================================================
+// LIVE GAMEWEEK - points as they happen (public data, no login)
+// ============================================================================
+
+/** The gameweek being played, or the last one played when nothing is live. */
+function liveGameweek(events: Array<Record<string, any>>): number {
+  const current = (events || [])
+    .filter((event) => event?.is_current === true && event?.finished !== true)
+    .map((event) => Number(event.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (current.length > 0) return Math.min(...current);
+
+  const finished = (events || [])
+    .filter((event) => event?.finished === true)
+    .map((event) => Number(event.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (finished.length > 0) return Math.max(...finished);
+
+  return 1;
+}
+
+function buildLiveLookup(bootstrap: Record<string, any>): LiveLookup {
+  const teamNames = new Map<number, string>();
+  for (const team of (bootstrap as any).teams || []) {
+    teamNames.set(Number(team.id), String(team.short_name || team.name || ""));
+  }
+  const lookup: LiveLookup = {};
+  for (const player of (bootstrap as any).players || []) {
+    lookup[Number(player.id)] = {
+      name: String(player.web_name || `Player ${player.id}`),
+      position: POSITION_BY_ELEMENT_TYPE[Number(player.element_type)] || "?",
+      team: teamNames.get(Number(player.team)) || "",
+      averagePoints: Number(player.points_per_game) || 0,
+    };
+  }
+  return lookup;
+}
+
+async function picksForGameweek(
+  teamId: number,
+  gameweek: number
+): Promise<Array<Record<string, any>>> {
+  try {
+    const payload = await fetchTeamPicks(teamId, gameweek);
+    return Array.isArray(payload?.picks) ? payload.picks : [];
+  } catch {
+    return [];
+  }
+}
+
+async function buildLiveView(teamId: number | null, requestedLeagueId: number | null) {
+  const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+  const gameweek = liveGameweek(bootstrap.events);
+  const stats = await fetchEventLive(gameweek);
+  const lookup = buildLiveLookup(bootstrap);
+  const toPlay = elementsStillToPlay(bootstrap.players, teamsStillToPlay(fixtures, gameweek));
+
+  const myEntry = teamId ? await fetchTeamEntry(teamId).catch(() => null) : null;
+  const myPicks = teamId ? await picksForGameweek(teamId, gameweek) : [];
+  const me = myPicks.length
+    ? scoreLiveSquad({
+        entryId: teamId || 0,
+        teamName: myEntry?.name || "Your team",
+        managerName: [myEntry?.player_first_name, myEntry?.player_last_name]
+          .filter((part: any) => typeof part === "string" && part.trim())
+          .join(" "),
+        picks: myPicks,
+        stats,
+        lookup,
+        toPlay,
+      })
+    : null;
+
+  let leagueName = "";
+  let leagueId: number | null = requestedLeagueId;
+  let table: ReturnType<typeof scoreLiveSquad>[] = [];
+
+  if (teamId) {
+    try {
+      const leagues = await fetchEntryLeagues(teamId);
+      const classic = (Array.isArray(leagues.classic) ? leagues.classic : []).filter((league: any) =>
+        isMiniLeague(league)
+      );
+      const chosen =
+        classic.find((league: any) => Number(league.id) === Number(leagueId)) || classic[0] || null;
+      if (chosen) {
+        leagueId = Number(chosen.id);
+        leagueName = String(chosen.name || "");
+        const rows = await fetchClassicLeagueStandings(leagueId, {
+          entryId: teamId,
+          entryRank: chosen.entry_rank ?? null,
+        });
+        const myIndex = rows.findIndex((row) => Number(row.entry) === teamId);
+        const window =
+          myIndex >= 0
+            ? rows.slice(Math.max(0, myIndex - 2), myIndex + 3)
+            : rows.slice(0, 5);
+        const scored = await Promise.all(
+          window.map(async (row) => {
+            const entryId = Number(row.entry);
+            if (entryId === teamId && me) return me;
+            const picks = await picksForGameweek(entryId, gameweek);
+            if (picks.length === 0) return null;
+            return scoreLiveSquad({
+              entryId,
+              teamName: String(row.entry_name || `Team ${entryId}`),
+              managerName: String(row.player_name || ""),
+              picks,
+              stats,
+              lookup,
+              toPlay,
+            });
+          })
+        );
+        table = sortLiveTable(scored.filter(Boolean) as ReturnType<typeof scoreLiveSquad>[]);
+      }
+    } catch {
+      table = me ? [me] : [];
+    }
+  }
+
+  return {
+    gameweek,
+    is_live: (bootstrap.events || []).some(
+      (event: any) => Number(event.id) === gameweek && event.is_current === true && event.finished !== true
+    ),
+    league_id: leagueId,
+    league_name: leagueName,
+    me,
+    table,
+  };
+}
+
+app.get("/live", async (req: Request, res: Response) => {
+  const teamIdStr =
+    typeof req.query.team_id === "string" && req.query.team_id.trim()
+      ? req.query.team_id.trim()
+      : String(res.locals.team_id || "");
+  const teamId = parseTeamId(teamIdStr);
+  const leagueId = req.query.league_id ? parseInt(String(req.query.league_id), 10) : null;
+
+  try {
+    const view = await buildLiveView(teamId || null, Number.isFinite(leagueId as number) ? leagueId : null);
+    res.render("live.html", {
+      team_id: teamIdStr,
+      error: null,
+      ...view,
+      request: buildRequestContext(req),
+    });
+  } catch (error: any) {
+    res.render("live.html", {
+      team_id: teamIdStr,
+      error: error?.message || "Could not load live scores right now.",
+      gameweek: null,
+      is_live: false,
+      league_id: null,
+      league_name: "",
+      me: null,
+      table: [],
+      request: buildRequestContext(req),
+    });
+  }
+});
+
+app.get("/api/live", async (req: Request, res: Response) => {
+  const teamId =
+    parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  const leagueId = req.query.league_id ? parseInt(String(req.query.league_id), 10) : null;
+  try {
+    const view = await buildLiveView(teamId || null, Number.isFinite(leagueId as number) ? leagueId : null);
+    res.json({ version: LIVE_SERVICE_VERSION, ...view });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || "Could not load live scores" });
   }
 });
 
