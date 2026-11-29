@@ -230,6 +230,8 @@ export interface Model {
   mean: number[];
   sd: number[];
   intercept: number;
+  /** Level correction so each position's average lands where it actually lands. */
+  calibration?: number;
 }
 
 function fitModel(samples: Sample[], lambda = 1, weightOf?: (sample: Sample) => number): Model {
@@ -272,7 +274,15 @@ function fitModel(samples: Sample[], lambda = 1, weightOf?: (sample: Sample) => 
     }
   }
   const coefficients = matrix.map((row) => row[dim]);
-  return { weights: coefficients.slice(1), mean: means, sd: sds, intercept: coefficients[0] };
+  const fitted: Model = { weights: coefficients.slice(1), mean: means, sd: sds, intercept: coefficients[0] };
+  // Level correction: the ratio between what these players actually scored and
+  // what the fitted model says they would. Fitted on the same rows, applied to
+  // the held-out season, so it fixes the level without touching the ranking.
+  const predicted = samples.map((sample) => predictPoints(fitted, sample.features));
+  const predictedMean = mean(predicted);
+  const actualMean = mean(targets);
+  if (predictedMean > 0.05) fitted.calibration = Math.round((actualMean / predictedMean) * 1000) / 1000;
+  return fitted;
 }
 
 function predict(model: Model, sample: Sample): number {

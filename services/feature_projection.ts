@@ -50,6 +50,14 @@ export const FEATURE_NAMES = [
   // projection keeps trusting a man who has stopped being picked.
   "minutesLast",
   "blankLast",
+  // Structural defending. The fitted history carries clean sheets as a rate, but
+  // nothing in it says who the opponent is next. These four read the opponent's
+  // own scoring rate and the venue, turn that into goals conceded, and pay the
+  // clean sheet the way the scoring rules do.
+  "expectedConcededStructural",
+  "cleanSheetProbability",
+  "cleanSheetPoints",
+  "savePointsExpected",
 ] as const;
 
 export type FeatureName = (typeof FEATURE_NAMES)[number];
@@ -91,6 +99,13 @@ export interface Model {
   mean: number[];
   sd: number[];
   intercept: number;
+  /**
+   * Per-position level correction, fitted on the training seasons. The model is
+   * built to rank players, not to state a level, and it under-predicts keepers
+   * and defenders by about a quarter of a point a game, which quietly pushes a
+   * squad towards midfielders. Absent means 1.
+   */
+  calibration?: number;
 }
 
 export interface FeatureModelFile {
@@ -143,6 +158,27 @@ export function computeFeatureVector(inputs: FeatureInputs): FeatureVector | nul
   const ownershipChange3 =
     last3.length >= 2 ? numberOf(last3[last3.length - 1], "selected") - numberOf(last3[0], "selected") : 0;
   const prior = inputs.prior || null;
+
+  // What the opponent scores, from their own games before this one.
+  const opponent = fixtures.length > 0 ? fixtures[0].opponent : null;
+  let opponentGoalsFor = 0;
+  let opponentGames = 0;
+  if (opponent !== null) {
+    for (let previous = 1; previous < gw; previous += 1) {
+      const entry = teamForm.get(`${opponent}-${previous}`);
+      if (!entry) continue;
+      opponentGoalsFor += entry.gf;
+      opponentGames += 1;
+    }
+  }
+  const opponentAttack = opponentGames === 0 ? 1.4 : opponentGoalsFor / opponentGames;
+  const ownDefence = teamGames === 0 ? 1.4 : goalsAgainst / teamGames;
+  const venueFactor = home === 1 ? 0.85 : home === 0 && fixtures.length > 0 ? 1.15 : 1;
+  const expectedConcededStructural = Math.max(0.2, ((ownDefence + opponentAttack) / 2) * venueFactor);
+  const cleanSheetProbability = Math.exp(-expectedConcededStructural);
+  const cleanSheetValue = player.position === 1 || player.position === 2 ? 4 : player.position === 3 ? 1 : 0;
+  const savePointsExpected = player.position === 1 ? last5.reduce((sum, row) => sum + numberOf(row, "saves"), 0) / nineties5 / 3 : 0;
+
   const lastMatch = before.length > 0 ? before[before.length - 1] : null;
   const minutesLast = lastMatch ? numberOf(lastMatch, "minutes") : 0;
 
@@ -179,6 +215,10 @@ export function computeFeatureVector(inputs: FeatureInputs): FeatureVector | nul
       last5.reduce((sum, row) => sum + numberOf(row, "expected_goals_conceded"), 0) / nineties5,
     minutesLast,
     blankLast: lastMatch && minutesLast === 0 ? 1 : 0,
+    expectedConcededStructural,
+    cleanSheetProbability,
+    cleanSheetPoints: cleanSheetProbability * cleanSheetValue,
+    savePointsExpected,
     netTransfers3:
       last3.length >= 2
         ? (numberOf(last3[last3.length - 1], "transfers_balance") - numberOf(last3[0], "transfers_balance")) / 1000
@@ -192,7 +232,7 @@ export function predictPoints(model: Model, vector: FeatureVector): number {
     const sd = model.sd[index] || 1;
     value += model.weights[index] * ((vector[feature] - model.mean[index]) / sd);
   });
-  return value;
+  return value * (model.calibration ?? 1);
 }
 
 /** Plain-English labels, so a suggestion can say what moved it. */
@@ -227,6 +267,10 @@ export const FEATURE_LABELS: Record<FeatureName, string> = {
   netTransfers3: "recent transfer activity",
   minutesLast: "minutes in his last match",
   blankLast: "whether he played last gameweek",
+  expectedConcededStructural: "goals expected against this opponent",
+  cleanSheetProbability: "clean sheet chance against this opponent",
+  cleanSheetPoints: "points from the clean sheet chance",
+  savePointsExpected: "points from saves",
 };
 
 /**

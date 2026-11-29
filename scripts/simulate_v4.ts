@@ -123,6 +123,14 @@ export interface Strategy {
    * absolute floor. A fixed gameweek is never used.
    */
   wildcardPercentile?: number | null;
+  /**
+   * Running per-position calibration. The projection regresses toward the mean
+   * out of sample, and by different amounts by position, so the squad drifts
+   * towards whoever the model is currently flattering. Each gameweek the ratio
+   * of what players actually scored to what they were projected, by position, is
+   * applied to the next projection. Only past information is used.
+   */
+  positionCalibration?: boolean | null;
   wildcardMinGain?: number | null;
   premiumMinCount?: number;
   benchBudget?: number | null;
@@ -846,8 +854,21 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
   let holdoutPoints = 0;
   let oracleTotal = 0;
 
+  // Running totals for the position calibration: projected versus actual.
+  const calibrationTotals = new Map<number, { predicted: number; actual: number }>();
+
   for (let gw = 1; gw <= LAST_GW; gw += 1) {
-    const expected = valueAt(gw);
+    const baseExpected = valueAt(gw);
+    let expected = baseExpected;
+    if (strategy.positionCalibration) {
+      const factor = (id: number) => {
+        const position = positionOf.get(id) || 3;
+        const totals = calibrationTotals.get(position);
+        if (!totals || totals.predicted < 20 || totals.actual <= 0) return 1;
+        return Math.max(0.8, Math.min(1.25, totals.actual / totals.predicted));
+      };
+      expected = new Map([...baseExpected.entries()].map(([id, value]) => [id, value * factor(id)]));
+    }
     let gwPoints = 0;
 
     // FPL allows one chip per gameweek, so a chip spent here blocks the others.
@@ -1093,6 +1114,16 @@ export function simulateSeason(dataset: Dataset, strategy: Strategy, label: stri
         usedChips.add("bench_boost");
         chipThisGameweek = "bench_boost";
         chipsUsed.push({ chip: "bench_boost", gw, points: benchPoints });
+      }
+    }
+
+    if (strategy.positionCalibration) {
+      for (const id of squad) {
+        const position = positionOf.get(id) || 3;
+        const totals = calibrationTotals.get(position) || { predicted: 0, actual: 0 };
+        totals.predicted += baseExpected.get(id) || 0;
+        totals.actual += actual(id);
+        calibrationTotals.set(position, totals);
       }
     }
 

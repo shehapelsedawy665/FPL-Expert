@@ -728,6 +728,7 @@ async function main() {
       ["--gain", "transferGainThreshold"],
       ["--wc-pct", "wildcardPercentile"],
       ["--wc-min", "wildcardMinGain"],
+      ["--calibrate", "positionCalibration"],
     ] as Array<[string, keyof Strategy]>) {
       const value = argValue(flag);
       if (value !== null) (rules as any)[key] = value;
