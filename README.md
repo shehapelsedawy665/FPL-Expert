@@ -125,6 +125,38 @@ Captaincy was the biggest single gap: the real captains scored 50 across the eig
 
 Rank is read from the public Overall league standings (points against position), which puts 644 points at rank 3,010,241 today. Assumptions are in the script header: no chips, today's prices (FPL has no point-in-time price endpoint), no hits, and one transfer per gameweek for the headline run.
 
+## Captaincy and the model as a full manager
+
+`services/captaincy_model.ts` scores a captain from per-90 expected goals and assists, minutes security, clean-sheet rate, saves and the fixture (home or away and FPL difficulty), with a positional preference so a steady defender does not take the armband from a striker. My Team uses it for the captain recommendation whenever fixture context is available, and falls back to the expert score when it is not.
+
+Two scripts measure it, both walk-forward:
+
+```bash
+npx tsx scripts/captaincy_tuning.ts /tmp/fpl_hist.json   # captaincy alone, train and held out
+npx tsx scripts/simulate_from_gw1.ts /tmp/fpl_hist.json  # full season from GW1
+```
+
+Captaincy alone, choosing only the armband among the eleven players he actually started:
+
+| | GW4-7 (tuning) | GW8-11 (held out) | total |
+| --- | --- | --- | --- |
+| Projection used before this change | 20 | 13 | 33 |
+| Captaincy model | 27 | 14 | 41 |
+| Highest points so far | 20 | 10 | 30 |
+| His own captain picks | 30 | 20 | 50 |
+
+The model beat the old projection on both windows, but the ceiling tilt itself is inside the noise: the same model without the tilt scored 20 and 17. Most of the gain is the per-90 expected-goals inputs and the fixture context.
+
+The model as a full manager, one free transfer per gameweek, no hits, no chips, bench auto-subs on:
+
+| | Points | Against |
+| --- | --- | --- |
+| From his real GW4 squad | 380 | his 440 |
+| From his real GW4 squad, 2 transfers per gameweek | 430 | his 440 |
+| From scratch at GW1 (squad built on last season's data) | 528 | his 638 |
+
+So the captaincy model helps (the same simulation with the old projection scored 392 and 409) and the full-manager comparison is still behind him. Building the GW1 squad from last season's aggregates also cannot see new signings, which is part of the gap.
+
 ## Docker
 
 ```bash

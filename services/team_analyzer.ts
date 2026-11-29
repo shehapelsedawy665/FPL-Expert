@@ -12,6 +12,12 @@ import {
   buildDecisionSquadFromPlayers,
 } from "./decision_engine";
 import { applyActiveGlobalOverrides } from "./availability_intelligence";
+import {
+  aggregateFromElement,
+  chooseCaptain,
+  DEFAULT_CAPTAIN_WEIGHTS,
+  FixtureContext,
+} from "./captaincy_model";
 
 export const VALID_FORMATIONS: Array<[number, number, number]> = [
   [3, 5, 2],
@@ -257,20 +263,69 @@ export function evaluateStartingXi(
   };
 }
 
+export interface CaptaincyContext {
+  /** Fixtures by team for the gameweek being decided, so home or away and difficulty are known. */
+  fixturesByTeam?: Map<number, FixtureContext[]>;
+  /** How many gameweeks have been played, used to turn minutes into a start rate. */
+  finishedGameweeks?: number;
+}
+
 export function recommendCaptaincy(
-  startingXi: Array<Record<string, any>>
+  startingXi: Array<Record<string, any>>,
+  context?: CaptaincyContext
 ): {
   captain: Record<string, any> | null;
   vice_captain: Record<string, any> | null;
   captain_reason: string;
   vice_captain_reason: string;
+  captain_expected_points?: number;
+  captain_score?: number;
+  model?: string;
 } {
-  const candidates = [...startingXi].sort(
+  const byExpertScore = [...startingXi].sort(
     (a, b) => numberValue(b.expert_score) - numberValue(a.expert_score)
   );
 
-  const captain = candidates[0] || null;
-  const viceCaptain = candidates[1] || null;
+  // Captaincy model: expected points from per-90 expected goals and assists,
+  // minutes security, clean sheets, saves and the fixture, with a positional
+  // preference so a steady defender does not take the armband from a striker.
+  if (context?.fixturesByTeam && startingXi.length > 0) {
+    const finished = Math.max(1, context.finishedGameweeks ?? 1);
+    const choice = chooseCaptain(
+      startingXi.map((player) => ({
+        id: Number(player.id),
+        meta: player,
+        aggregate: aggregateFromElement(player, finished),
+        fixtures: context.fixturesByTeam!.get(Number(player.team)) || [],
+      })),
+      DEFAULT_CAPTAIN_WEIGHTS
+    );
+    if (choice.captain && choice.projection) {
+      const captain = {
+        ...choice.captain.meta,
+        captain_score: choice.projection.captain_score,
+        captain_expected_points: choice.projection.expected_points,
+        captain_probability_start: choice.projection.probability_start,
+      };
+      const vice = choice.vice_captain ? { ...choice.vice_captain.meta } : null;
+      return {
+        captain,
+        vice_captain: vice,
+        captain_reason: `Highest captaincy score (${choice.projection.expected_points.toFixed(1)} expected points, ${Math.round(
+          choice.projection.probability_start * 100
+        )}% start chance) in your lineup.`,
+        vice_captain_reason: vice
+          ? `${vice.web_name || "Vice captain"} is the next best captaincy option if your captain does not start.`
+          : "No valid vice captain option available.",
+        captain_expected_points: choice.projection.expected_points,
+        captain_score: choice.projection.captain_score,
+        model: "captaincy.v1",
+      };
+    }
+  }
+
+  const captain = byExpertScore[0] || null;
+  const viceCaptain = byExpertScore[1] || null;
 
   return {
     captain,
@@ -392,7 +447,21 @@ export function analyzeTeamSquad(
   const benchOutfield = benchPlayers.filter((p) => p.element_type !== 1);
   const prioritizedSubs = addBenchPriority(benchOutfield);
 
-  const captaincy = recommendCaptaincy(startingXiResult.players);
+  let fixturesByTeam: Map<number, FixtureContext[]> | undefined;
+  if (Array.isArray(options?.allFixtures) && options.allFixtures.length > 0) {
+    fixturesByTeam = new Map<number, FixtureContext[]>();
+    for (const fixture of options.allFixtures) {
+      if (Number(fixture.event) !== Number(gameweek)) continue;
+      const home = fixturesByTeam.get(Number(fixture.team_h)) || [];
+      home.push({ difficulty: Number(fixture.team_h_difficulty) || 3, is_home: true });
+      fixturesByTeam.set(Number(fixture.team_h), home);
+      const away = fixturesByTeam.get(Number(fixture.team_a)) || [];
+      away.push({ difficulty: Number(fixture.team_a_difficulty) || 3, is_home: false });
+      fixturesByTeam.set(Number(fixture.team_a), away);
+    }
+  }
+  const finishedGameweeks = Number(options?.snapshot?.boundary?.historical_cutoff_gameweek) || Math.max(1, Number(gameweek) - 1);
+  const captaincy = recommendCaptaincy(startingXiResult.players, { fixturesByTeam, finishedGameweeks });
   const health = calculateSquadHealth(effectiveSquadPlayers, startingXiResult.players);
   const attention = compileAttentionList(effectiveSquadPlayers);
 
