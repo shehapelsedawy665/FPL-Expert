@@ -96,6 +96,7 @@ import {
 import { comparePlans, type MessagePlan } from "./services/plan_comparison";
 import { getHistoryStore, planHash } from "./services/history_store";
 import { INTERNAL_KEY_HEADER, internalSecret, verifyInternalKey, limiterFor, redactErrorDetail } from "./services/internal_auth";
+import { deliveryLeaseSeconds } from "./services/history_store";
 import { classifyProjectionFilter, filterProjectionPlayers } from "./services/projection_filters";
 import {
   buildLeagueComparison,
@@ -2819,6 +2820,82 @@ app.post("/api/gameweek-plan/verify", async (req: Request, res: Response) => {
     return res.json({ ...comparison, plan_source: saved && body.use_saved !== false ? "saved" : "live" });
   } catch (error: any) {
     return storeUnavailable(res, "verify", error, "verification_unavailable");
+  }
+});
+
+/**
+ * Delivery claim (internal only).
+ *
+ * The sender claims a delivery BEFORE it sends anything. Only one claim is
+ * active per key; a second sender is told who owns it or to wait. A claim
+ * carries a lease, so a sender that dies mid-send does not block the gameweek
+ * for ever: the claim expires and the next attempt can take it.
+ */
+app.post("/api/gameweek-plan/delivery/claim", async (req: Request, res: Response) => {
+  if (!guardInternal(req, res, "delivery-claim")) return;
+
+  const body = (req.body || {}) as Record<string, any>;
+  const teamId = parseTeamId(body.team_id) || parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  const gameweek = parseInt(String(body.gameweek || ""), 10);
+  const channel = String(body.channel || "app_chat");
+  if (!teamId || !Number.isFinite(gameweek)) {
+    return res.status(400).json({ error: "team_id and gameweek are required." });
+  }
+
+  const store = getHistoryStore();
+  const saved = await store.latestPlan(teamId, gameweek).catch((error: any) => {
+    console.error(`[delivery-claim] latest plan lookup failed: ${redactErrorDetail(String(error?.message || error))}`);
+    return null;
+  });
+  const key = String(body.idempotency_key || `${teamId}:GW${gameweek}:${saved?.plan_hash || "no-plan"}:${channel}`);
+  const leaseSeconds = body.lease_seconds ? Number(body.lease_seconds) : deliveryLeaseSeconds();
+
+  try {
+    const result = await store.claimDelivery({
+      idempotency_key: key,
+      team_id: teamId,
+      gameweek,
+      channel,
+      plan_id: saved?.id || null,
+      lease_seconds: leaseSeconds,
+    });
+
+    const status = result.claimed ? 200 : result.state === "sent" ? 409 : 423;
+    return res.status(status).json({
+      idempotency_key: key,
+      claimed: result.claimed,
+      state: result.state,
+      claim_token: result.claim_token,
+      retry_after_seconds: result.retry_after_seconds,
+      plan_hash: saved?.plan_hash || null,
+      lease_seconds: leaseSeconds,
+    });
+  } catch (error: any) {
+    return storeUnavailable(res, "delivery-claim", error, "delivery_claim_unavailable");
+  }
+});
+
+/** Record the outcome of a claim. Only the claim's owner can complete it. */
+app.post("/api/gameweek-plan/delivery/complete", async (req: Request, res: Response) => {
+  if (!guardInternal(req, res, "delivery-complete")) return;
+
+  const body = (req.body || {}) as Record<string, any>;
+  const key = String(body.idempotency_key || "");
+  const state = String(body.state || body.status || "");
+  if (!key || (state !== "sent" && state !== "failed")) {
+    return res.status(400).json({ error: "idempotency_key and state ('sent' or 'failed') are required." });
+  }
+
+  try {
+    const result = await getHistoryStore().completeDelivery({
+      idempotency_key: key,
+      claim_token: body.claim_token ? String(body.claim_token) : null,
+      state,
+      detail: body.detail ? String(body.detail) : null,
+    });
+    return res.json({ idempotency_key: key, updated: result.updated, state: result.state });
+  } catch (error: any) {
+    return storeUnavailable(res, "delivery-complete", error, "delivery_complete_unavailable");
   }
 });
 

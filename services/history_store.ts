@@ -37,6 +37,44 @@ export interface MessageDeliveryRow {
   plan_id?: string | null;
   status?: string;
   detail?: string | null;
+  state?: DeliveryState;
+  claim_token?: string | null;
+  lease_expires_at?: string | null;
+  attempt_count?: number;
+}
+
+/** Delivery states for the atomic claim (Phase 1.3). */
+export type DeliveryState = "pending" | "sending" | "sent" | "failed";
+
+export interface DeliveryClaimRow {
+  idempotency_key: string;
+  team_id: number;
+  gameweek: number;
+  channel: string;
+  plan_id?: string | null;
+  detail?: string | null;
+  /** How long a claim stays owned before another sender may take it over. */
+  lease_seconds?: number;
+}
+
+export interface ClaimResult {
+  claimed: boolean;
+  state: DeliveryState;
+  claim_token: string | null;
+  retry_after_seconds: number;
+}
+
+export interface CompleteResult {
+  updated: boolean;
+  state: DeliveryState;
+}
+
+export const DEFAULT_DELIVERY_LEASE_SECONDS = 120;
+
+export function deliveryLeaseSeconds(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.DELIVERY_LEASE_SECONDS);
+  if (!Number.isFinite(raw) || raw < 10) return DEFAULT_DELIVERY_LEASE_SECONDS;
+  return Math.min(3600, Math.floor(raw));
 }
 
 export interface DataSourceRow {
@@ -54,6 +92,15 @@ export interface HistoryStore {
   savePlan(row: StoredPlanRow): Promise<{ id: string; inserted: boolean }>;
   latestPlan(teamId: number, gameweek?: number | null): Promise<StoredPlanRow | null>;
   recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }>;
+  /** Atomically take ownership of one delivery before anything is sent. */
+  claimDelivery(row: DeliveryClaimRow): Promise<ClaimResult>;
+  /** Record the outcome of a claim. Only the owner may complete it. */
+  completeDelivery(args: {
+    idempotency_key: string;
+    claim_token?: string | null;
+    state: "sent" | "failed";
+    detail?: string | null;
+  }): Promise<CompleteResult>;
   recordDataSource(row: DataSourceRow): Promise<void>;
   close(): Promise<void>;
 }
@@ -97,6 +144,71 @@ export class MemoryHistoryStore implements HistoryStore {
       .filter((row) => row.team_id === teamId && (gameweek == null || row.gameweek === gameweek))
       .sort((a, b) => Date.parse(b.generated_at) - Date.parse(a.generated_at));
     return rows[0] || null;
+  }
+
+  async claimDelivery(row: DeliveryClaimRow): Promise<ClaimResult> {
+    const now = Date.now();
+    const leaseMs = (row.lease_seconds ?? DEFAULT_DELIVERY_LEASE_SECONDS) * 1000;
+    const existing = this.messages.find((item) => item.idempotency_key === row.idempotency_key);
+
+    if (!existing) {
+      const claimToken = `mem-claim-${++this.counter}`;
+      this.messages.push({
+        idempotency_key: row.idempotency_key,
+        team_id: row.team_id,
+        gameweek: row.gameweek,
+        channel: row.channel,
+        plan_id: row.plan_id ?? null,
+        status: "sending",
+        state: "sending",
+        claim_token: claimToken,
+        lease_expires_at: new Date(now + leaseMs).toISOString(),
+        attempt_count: 1,
+      });
+      return { claimed: true, state: "sending", claim_token: claimToken, retry_after_seconds: 0 };
+    }
+
+    const state = (existing.state || (existing.status === "sent" ? "sent" : existing.status === "failed" ? "failed" : "pending")) as DeliveryState;
+    if (state === "sent") return { claimed: false, state: "sent", claim_token: null, retry_after_seconds: 0 };
+
+    const leaseExpiry = existing.lease_expires_at ? Date.parse(existing.lease_expires_at) : 0;
+    if (state === "sending" && leaseExpiry > now) {
+      return {
+        claimed: false,
+        state: "sending",
+        claim_token: null,
+        retry_after_seconds: Math.max(1, Math.ceil((leaseExpiry - now) / 1000)),
+      };
+    }
+
+    const claimToken = `mem-claim-${++this.counter}`;
+    existing.state = "sending";
+    existing.status = "sending";
+    existing.claim_token = claimToken;
+    existing.lease_expires_at = new Date(now + leaseMs).toISOString();
+    existing.attempt_count = (existing.attempt_count || 1) + 1;
+    return { claimed: true, state: "sending", claim_token: claimToken, retry_after_seconds: 0 };
+  }
+
+  async completeDelivery(args: {
+    idempotency_key: string;
+    claim_token?: string | null;
+    state: "sent" | "failed";
+    detail?: string | null;
+  }): Promise<CompleteResult> {
+    const existing = this.messages.find((item) => item.idempotency_key === args.idempotency_key);
+    if (!existing) return { updated: false, state: "failed" };
+    const state = (existing.state || "pending") as DeliveryState;
+    if (state === "sent") return { updated: false, state: "sent" };
+    if (state !== "sending") return { updated: false, state };
+    if (args.claim_token && existing.claim_token && args.claim_token !== existing.claim_token) {
+      return { updated: false, state };
+    }
+    existing.state = args.state;
+    existing.status = args.state;
+    existing.detail = args.detail ?? existing.detail ?? null;
+    existing.lease_expires_at = null;
+    return { updated: true, state: args.state };
   }
 
   async recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }> {
@@ -167,6 +279,96 @@ export class FileHistoryStore implements HistoryStore {
     }
     candidates.sort((a, b) => Date.parse(b.generated_at) - Date.parse(a.generated_at));
     return candidates[0] || null;
+  }
+
+  private async readDeliveries(file: string): Promise<MessageDeliveryRow[]> {
+    try {
+      return JSON.parse(await fs.readFile(file, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+
+  async claimDelivery(row: DeliveryClaimRow): Promise<ClaimResult> {
+    await this.init();
+    const file = path.join(this.dir, "message-deliveries.json");
+    const entries = await this.readDeliveries(file);
+    const now = Date.now();
+    const leaseMs = (row.lease_seconds ?? DEFAULT_DELIVERY_LEASE_SECONDS) * 1000;
+    const index = entries.findIndex((item) => item.idempotency_key === row.idempotency_key);
+
+    if (index < 0) {
+      const claimToken = `file-claim-${now.toString(36)}-${entries.length}`;
+      entries.push({
+        idempotency_key: row.idempotency_key,
+        team_id: row.team_id,
+        gameweek: row.gameweek,
+        channel: row.channel,
+        plan_id: row.plan_id ?? null,
+        status: "sending",
+        state: "sending",
+        claim_token: claimToken,
+        lease_expires_at: new Date(now + leaseMs).toISOString(),
+        attempt_count: 1,
+      });
+      await writeAtomic(file, JSON.stringify(entries, null, 2));
+      return { claimed: true, state: "sending", claim_token: claimToken, retry_after_seconds: 0 };
+    }
+
+    const existing = entries[index];
+    const state = (existing.state || (existing.status === "sent" ? "sent" : existing.status === "failed" ? "failed" : "pending")) as DeliveryState;
+    if (state === "sent") return { claimed: false, state: "sent", claim_token: null, retry_after_seconds: 0 };
+
+    const leaseExpiry = existing.lease_expires_at ? Date.parse(existing.lease_expires_at) : 0;
+    if (state === "sending" && leaseExpiry > now) {
+      return {
+        claimed: false,
+        state: "sending",
+        claim_token: null,
+        retry_after_seconds: Math.max(1, Math.ceil((leaseExpiry - now) / 1000)),
+      };
+    }
+
+    const claimToken = `file-claim-${now.toString(36)}-${index}`;
+    entries[index] = {
+      ...existing,
+      state: "sending",
+      status: "sending",
+      claim_token: claimToken,
+      lease_expires_at: new Date(now + leaseMs).toISOString(),
+      attempt_count: (existing.attempt_count || 1) + 1,
+    };
+    await writeAtomic(file, JSON.stringify(entries, null, 2));
+    return { claimed: true, state: "sending", claim_token: claimToken, retry_after_seconds: 0 };
+  }
+
+  async completeDelivery(args: {
+    idempotency_key: string;
+    claim_token?: string | null;
+    state: "sent" | "failed";
+    detail?: string | null;
+  }): Promise<CompleteResult> {
+    await this.init();
+    const file = path.join(this.dir, "message-deliveries.json");
+    const entries = await this.readDeliveries(file);
+    const index = entries.findIndex((item) => item.idempotency_key === args.idempotency_key);
+    if (index < 0) return { updated: false, state: "failed" };
+    const existing = entries[index];
+    const state = (existing.state || "pending") as DeliveryState;
+    if (state === "sent") return { updated: false, state: "sent" };
+    if (state !== "sending") return { updated: false, state };
+    if (args.claim_token && existing.claim_token && args.claim_token !== existing.claim_token) {
+      return { updated: false, state };
+    }
+    entries[index] = {
+      ...existing,
+      state: args.state,
+      status: args.state,
+      detail: args.detail ?? existing.detail ?? null,
+      lease_expires_at: null,
+    };
+    await writeAtomic(file, JSON.stringify(entries, null, 2));
+    return { updated: true, state: args.state };
   }
 
   async recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }> {
@@ -425,6 +627,69 @@ export class PostgresHistoryStore implements HistoryStore {
       plan_hash: row.plan_hash,
       plan: row.plan,
     };
+  }
+
+  async claimDelivery(row: DeliveryClaimRow): Promise<ClaimResult> {
+    const pool = this.requirePool();
+    const leaseSeconds = Math.max(10, Math.floor(row.lease_seconds ?? DEFAULT_DELIVERY_LEASE_SECONDS));
+    const claimToken = `claim-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+    // One statement: insert a new claim, or take over a failed/pending/stale one.
+    // A row already 'sent' matches no branch, so it can never be claimed again.
+    const claimed = await pool.query(
+      `INSERT INTO message_deliveries
+         (team_id, gameweek, channel, idempotency_key, plan_id, status, state, claim_token,
+          claimed_at, lease_expires_at, attempt_count, last_attempt_at)
+       VALUES ($1,$2,$3,$4,$5,'sending','sending',$6, now(), now() + ($7 || ' seconds')::interval, 1, now())
+       ON CONFLICT (idempotency_key) DO UPDATE
+         SET state = 'sending',
+             status = 'sending',
+             claim_token = EXCLUDED.claim_token,
+             claimed_at = now(),
+             lease_expires_at = EXCLUDED.lease_expires_at,
+             attempt_count = message_deliveries.attempt_count + 1,
+             last_attempt_at = now()
+         WHERE message_deliveries.state IN ('failed','pending')
+            OR (message_deliveries.state = 'sending' AND message_deliveries.lease_expires_at <= now())
+       RETURNING claim_token, state, lease_expires_at`,
+      [row.team_id, row.gameweek, row.channel, row.idempotency_key, row.plan_id || null, claimToken, String(leaseSeconds)]
+    );
+
+    if (claimed.rowCount > 0) {
+      return { claimed: true, state: "sending", claim_token: claimed.rows[0].claim_token, retry_after_seconds: 0 };
+    }
+
+    const current = await pool.query(
+      `SELECT state, lease_expires_at FROM message_deliveries WHERE idempotency_key = $1`,
+      [row.idempotency_key]
+    );
+    const state = (current.rows[0]?.state || "pending") as DeliveryState;
+    const expiry = current.rows[0]?.lease_expires_at ? new Date(current.rows[0].lease_expires_at).getTime() : 0;
+    const retryAfter = state === "sending" && expiry > Date.now() ? Math.max(1, Math.ceil((expiry - Date.now()) / 1000)) : 0;
+    return { claimed: false, state, claim_token: null, retry_after_seconds: retryAfter };
+  }
+
+  async completeDelivery(args: {
+    idempotency_key: string;
+    claim_token?: string | null;
+    state: "sent" | "failed";
+    detail?: string | null;
+  }): Promise<CompleteResult> {
+    const pool = this.requirePool();
+    // Only a row that is still 'sending' can move, and only its owner may move
+    // it. A 'sent' row is therefore impossible to overwrite.
+    const result = await pool.query(
+      `UPDATE message_deliveries
+         SET state = $2, status = $2, detail = COALESCE($3, detail), lease_expires_at = NULL, updated_at = now()
+       WHERE idempotency_key = $1
+         AND state = 'sending'
+         AND ($4::text IS NULL OR claim_token = $4)
+       RETURNING id, state`,
+      [args.idempotency_key, args.state, args.detail ?? null, args.claim_token || null]
+    );
+    if (result.rowCount > 0) return { updated: true, state: args.state };
+    const current = await pool.query(`SELECT state FROM message_deliveries WHERE idempotency_key = $1`, [args.idempotency_key]);
+    return { updated: false, state: (current.rows[0]?.state || "pending") as DeliveryState };
   }
 
   async recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }> {
