@@ -86,6 +86,16 @@ import {
 } from "./services/chip_engine";
 import { buildDecisionSquadFromPlayers } from "./services/decision_engine";
 import {
+  buildGameweekPlan,
+  renderPlanText,
+  validateGameweekPlan,
+  GAMEWEEK_PLAN_VERSION,
+  type GameweekPlan,
+} from "./services/gameweek_plan";
+import { comparePlans, type MessagePlan } from "./services/plan_comparison";
+import { getHistoryStore, planHash } from "./services/history_store";
+import { classifyProjectionFilter, filterProjectionPlayers } from "./services/projection_filters";
+import {
   buildLeagueComparison,
   isMiniLeague,
   sortLeaguesForDisplay,
@@ -962,17 +972,31 @@ app.get("/api/projections", async (req: Request, res: Response) => {
 
     const playerHistories = getSharedPlayerHistories();
 
-    // Check if player_id or team_id filter was requested
+    // An empty bootstrap feed is an upstream failure, not "no players".
+    if (!Array.isArray(bootstrap.players) || bootstrap.players.length === 0) {
+      return res.status(503).json({
+        error: "upstream_data_unavailable",
+        detail: "The FPL feed returned no players, so no projections can be built. Retry shortly.",
+      });
+    }
+
+    // Filters. `team_id` is a Premier League club id (1-20); an FPL entry id is
+    // a different number and is read as an entry, not as a club.
+    const filter = classifyProjectionFilter(req.query as Record<string, any>);
+    if (filter.kind === "error") {
+      return res.status(filter.status).json({ error: filter.error, detail: filter.detail });
+    }
     let targetPlayers = bootstrap.players;
-    if (req.query.player_id) {
-      const pid = parseInt(String(req.query.player_id), 10);
-      targetPlayers = targetPlayers.filter((p) => p.id === pid);
-    } else if (req.query.team_id) {
-      const tid = parseInt(String(req.query.team_id), 10);
-      targetPlayers = targetPlayers.filter((p) => p.team === tid);
-    } else if (req.query.element_type) {
-      const et = parseInt(String(req.query.element_type), 10);
-      targetPlayers = targetPlayers.filter((p) => p.element_type === et);
+    const filterApplied = filter.kind;
+    if (filter.kind === "entry_id") {
+      const entryData = await fetchTeamData(filter.value, bootstrap.reference_gameweek);
+      const squadIds = new Set((entryData.picks || []).map((pick: any) => Number(pick.element)));
+      if (squadIds.size === 0) {
+        return res.status(404).json({ error: "entry_not_found", detail: `FPL entry ${filter.value} returned no picks.` });
+      }
+      targetPlayers = filterProjectionPlayers(bootstrap.players, filter, squadIds);
+    } else {
+      targetPlayers = filterProjectionPlayers(bootstrap.players, filter);
     }
 
     const projections = projectSquadMultiGameweek({
@@ -989,6 +1013,7 @@ app.get("/api/projections", async (req: Request, res: Response) => {
       horizon,
       start_gameweek: bootstrap.snapshot.boundary.prediction_gameweek ?? 1,
       cutoff_gameweek: bootstrap.snapshot.boundary.historical_cutoff_gameweek,
+      filter_applied: filterApplied,
       count: projections.length,
       projections,
       snapshot: bootstrap.snapshot.toDict(),
@@ -999,6 +1024,76 @@ app.get("/api/projections", async (req: Request, res: Response) => {
 });
 
 // JSON API: Transfer Decision Engine v1
+/**
+ * The live transfer engine, built from the same FPL data every caller needs.
+ * /api/transfers and /api/gameweek-plan both call this, so the plan can never
+ * be computed by a second, differently-fed copy of the engine.
+ */
+async function buildLiveTransferResult(
+  teamId: number,
+  horizon: number,
+  discountFactor: number,
+  maxTransfers: number
+): Promise<Record<string, any>> {
+  const [bootstrap, fixtures] = await Promise.all([
+    fetchBootstrapData(),
+    fetchFixtures(),
+  ]);
+
+  const teamData = await fetchTeamData(teamId, bootstrap.reference_gameweek);
+  const playerHistories = teamData.player_histories || getSharedPlayerHistories();
+
+  // Map owned players with exact financial values
+  const ownedPlayers = teamData.picks.map((pick: any) => {
+    const p = bootstrap.players.find((pl: any) => pl.id === pick.element);
+    const nowCost = p?.now_cost ?? 50;
+    return {
+      id: pick.element,
+      web_name: p?.web_name || `Player ${pick.element}`,
+      element_type: p?.element_type || pick.element_type || 1,
+      team: p?.team || 1,
+      now_cost: nowCost,
+      selling_price: typeof pick.selling_price === "number" ? pick.selling_price : nowCost,
+      purchase_price: typeof pick.purchase_price === "number" ? pick.purchase_price : nowCost,
+      status: p?.status,
+      news: p?.news,
+      chance_of_playing_next_round: p?.chance_of_playing_next_round,
+    };
+  });
+
+  const bank = typeof teamData.entry_history?.bank === "number" ? teamData.entry_history.bank : 0;
+  
+  // Available FTs: calculate from event_transfers or default to 1
+  const eventTransfers = typeof teamData.entry_history?.event_transfers === "number" ? teamData.entry_history.event_transfers : 1;
+  const availableFt = eventTransfers > 0 ? 1 : Math.min(5, 2);
+
+  const liveSnapshot = createCurrentLiveTransferSnapshot(bootstrap.events);
+
+  const financialState: TeamFinancialState = {
+    team_id: teamId,
+    snapshot_id: liveSnapshot.snapshot_id,
+    bank,
+    available_free_transfers: availableFt,
+    owned_players: ownedPlayers,
+    as_of_gameweek: bootstrap.reference_gameweek,
+    is_historical: false,
+  };
+
+  const transferResult = runTransferEngine({
+    financialState,
+    snapshot: liveSnapshot,
+    allPlayers: bootstrap.players,
+    allFixtures: fixtures,
+    allTeams: bootstrap.teams,
+    playerHistories,
+    horizon,
+    discountFactor,
+    maxTransfers,
+  });
+
+  return transferResult;
+}
+
 app.get("/api/transfers", async (req: Request, res: Response) => {
   try {
     const teamIdRaw = String(req.query.team_id || readTeamCookie(req.headers.cookie) || "");
@@ -1019,61 +1114,7 @@ app.get("/api/transfers", async (req: Request, res: Response) => {
     const maxTransfersParam = parseInt(String(req.query.max_transfers || "2"), 10);
     const maxTransfers = isNaN(maxTransfersParam) || maxTransfersParam < 1 ? 2 : Math.min(maxTransfersParam, 3);
 
-    const [bootstrap, fixtures] = await Promise.all([
-      fetchBootstrapData(),
-      fetchFixtures(),
-    ]);
-
-    const teamData = await fetchTeamData(teamId, bootstrap.reference_gameweek);
-    const playerHistories = teamData.player_histories || getSharedPlayerHistories();
-
-    // Map owned players with exact financial values
-    const ownedPlayers = teamData.picks.map((pick: any) => {
-      const p = bootstrap.players.find((pl: any) => pl.id === pick.element);
-      const nowCost = p?.now_cost ?? 50;
-      return {
-        id: pick.element,
-        web_name: p?.web_name || `Player ${pick.element}`,
-        element_type: p?.element_type || pick.element_type || 1,
-        team: p?.team || 1,
-        now_cost: nowCost,
-        selling_price: typeof pick.selling_price === "number" ? pick.selling_price : nowCost,
-        purchase_price: typeof pick.purchase_price === "number" ? pick.purchase_price : nowCost,
-        status: p?.status,
-        news: p?.news,
-        chance_of_playing_next_round: p?.chance_of_playing_next_round,
-      };
-    });
-
-    const bank = typeof teamData.entry_history?.bank === "number" ? teamData.entry_history.bank : 0;
-    
-    // Available FTs: calculate from event_transfers or default to 1
-    const eventTransfers = typeof teamData.entry_history?.event_transfers === "number" ? teamData.entry_history.event_transfers : 1;
-    const availableFt = eventTransfers > 0 ? 1 : Math.min(5, 2);
-
-    const liveSnapshot = createCurrentLiveTransferSnapshot(bootstrap.events);
-
-    const financialState: TeamFinancialState = {
-      team_id: teamId,
-      snapshot_id: liveSnapshot.snapshot_id,
-      bank,
-      available_free_transfers: availableFt,
-      owned_players: ownedPlayers,
-      as_of_gameweek: bootstrap.reference_gameweek,
-      is_historical: false,
-    };
-
-    const transferResult = runTransferEngine({
-      financialState,
-      snapshot: liveSnapshot,
-      allPlayers: bootstrap.players,
-      allFixtures: fixtures,
-      allTeams: bootstrap.teams,
-      playerHistories,
-      horizon,
-      discountFactor,
-      maxTransfers,
-    });
+    const transferResult = await buildLiveTransferResult(teamId, horizon, discountFactor, maxTransfers);
 
     res.json(transferResult);
   } catch (error: any) {
@@ -2532,6 +2573,219 @@ app.get("/api/rankings", (_req: Request, res: Response) => {
 });
 
 // Catch-all route to home
+// ---------------------------------------------------------------------------
+// Phase 1: the authoritative Gameweek Plan
+//
+// One plan, built by the app's own engine, read by the website and by the
+// Instinct message. There is no second decision path: this composes the same
+// analysis, transfer engine and chip engine the pages already use.
+// ---------------------------------------------------------------------------
+
+/** Fields that change on every call and so must not change a plan's identity. */
+function planForHash(plan: GameweekPlan): Record<string, any> {
+  return {
+    ...plan,
+    generated_at: null,
+    source: null,
+    disclosure: null,
+    data_freshness: { ...plan.data_freshness, age_minutes: null, is_stale: null },
+  };
+}
+
+async function buildLiveGameweekPlan(teamId: number): Promise<{ plan: GameweekPlan; bootstrap: Record<string, any> }> {
+  const [bootstrap, fixtures] = await Promise.all([fetchBootstrapData(), fetchFixtures()]);
+  const teamData = await fetchTeamData(teamId, bootstrap.reference_gameweek);
+
+  const ratedPlayers = addRatings(
+    addFixtureData(bootstrap.players, fixtures, bootstrap.teams, bootstrap.gameweek_boundary),
+    {
+      referenceGameweek: bootstrap.reference_gameweek,
+      boundary: bootstrap.gameweek_boundary,
+      snapshot: bootstrap.snapshot,
+      recentHistoryByPlayer: {
+        ...(teamData.player_histories || {}),
+        ...getSharedPlayerHistories(),
+      },
+    }
+  );
+
+  const analysis = analyzeTeamSquad(
+    ratedPlayers,
+    teamData.picks,
+    teamData.entry,
+    teamData.gameweek,
+    teamData.entry_history,
+    {
+      snapshot: bootstrap.snapshot,
+      allFixtures: fixtures,
+      allTeams: bootstrap.teams,
+      playerHistories: {
+        ...(teamData.player_histories || {}),
+        ...getSharedPlayerHistories(),
+      },
+      featureModel: activeFeatureModel(),
+      playerPriors: getSharedPlayerPriors(),
+    }
+  );
+
+  const upcoming = getNextEvent(bootstrap.events);
+  const gameweek = upcoming?.id || bootstrap.reference_gameweek;
+
+  const [transferResult, chipReport] = await Promise.all([
+    buildLiveTransferResult(teamId, 5, 0.95, 1).catch(() => null),
+    buildChipReport(teamId, analysis.summary, analysis.analysis, gameweek).catch(() => null),
+  ]);
+
+  const plan = buildGameweekPlan({
+    team_id: teamId,
+    gameweek,
+    deadline: (upcoming as any)?.deadline_time || null,
+    generated_at: new Date().toISOString(),
+    snapshot: bootstrap.snapshot.toDict(),
+    fetched_at: (bootstrap.snapshot as any).snapshot_created_at || null,
+    analysis: analysis.analysis,
+    transfer_result: transferResult,
+    chip_report: chipReport,
+    engine_version: TRANSFER_ENGINE_VERSION,
+    model_version: String(bootstrap.snapshot.snapshot_id || "unknown"),
+  });
+
+  return { plan, bootstrap };
+}
+
+app.get("/api/gameweek-plan", async (req: Request, res: Response) => {
+  const teamId = parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) {
+    return res.status(400).json({ error: "Provide a valid team_id (FPL Team ID) or open My Team once to save it." });
+  }
+
+  const store = getHistoryStore();
+  const wantText = String(req.query.format || "json").toLowerCase() === "text";
+  const send = (plan: GameweekPlan, meta: Record<string, any>) => {
+    if (wantText) return res.type("text/plain; charset=utf-8").send(renderPlanText(plan));
+    return res.json({ ...plan, ...meta });
+  };
+
+  try {
+    const { plan, bootstrap } = await buildLiveGameweekPlan(teamId);
+    const problems = validateGameweekPlan(plan);
+    if (problems.length) {
+      return res.status(500).json({ error: "invalid_plan", problems });
+    }
+
+    const hash = planHash(planForHash(plan));
+    const saved = await store
+      .savePlan({
+        team_id: teamId,
+        gameweek: plan.gameweek,
+        deadline: plan.deadline,
+        generated_at: plan.generated_at,
+        engine_version: plan.engine.version,
+        model_version: plan.engine.model_version,
+        plan_hash: hash,
+        plan,
+      })
+      .catch((error: any) => ({ id: "", inserted: false, error: String(error?.message || error) }));
+
+    await store
+      .recordDataSource({
+        source: "fpl_bootstrap",
+        fetched_at: plan.data_freshness.fetched_at || plan.generated_at,
+        gameweek: plan.gameweek,
+        payload_hash: hash,
+        status: "ok",
+      })
+      .catch(() => undefined);
+
+    return send(plan, {
+      plan_version: GAMEWEEK_PLAN_VERSION,
+      plan_hash: hash,
+      saved,
+      saved_before_deadline: plan.deadline ? Date.now() < Date.parse(plan.deadline) : null,
+      store: store.kind,
+      upstream_snapshot: bootstrap?.snapshot?.snapshot_id || null,
+    });
+  } catch (error: any) {
+    const fallback = await store.latestPlan(teamId).catch(() => null);
+    if (fallback) {
+      const stalePlan = {
+        ...(fallback.plan as unknown as GameweekPlan),
+        source: "last_known_good" as const,
+        disclosure: `The live plan could not be built (${error?.message || "unknown error"}). This is the plan saved at ${fallback.generated_at}; the data behind it may be stale.`,
+      };
+      return send(stalePlan, {
+        plan_hash: fallback.plan_hash,
+        saved_at: fallback.generated_at,
+        store: store.kind,
+        fallback: true,
+      });
+    }
+    return res.status(503).json({
+      error: "plan_unavailable",
+      detail: error?.message || "Failed to build the gameweek plan",
+      fallback: "none",
+    });
+  }
+});
+
+/**
+ * Verification endpoint: the old message logic as an independent check.
+ * Post the picks and numbers a message carried; get back every disagreement
+ * with the mechanism that explains it. It never changes the authoritative plan.
+ */
+app.post("/api/gameweek-plan/verify", async (req: Request, res: Response) => {
+  const body = (req.body || {}) as Record<string, any>;
+  const teamId = parseTeamId(body.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) return res.status(400).json({ error: "Provide a valid team_id." });
+  const messagePlan = (body.message_plan || body) as MessagePlan;
+
+  try {
+    let plan: GameweekPlan | null = null;
+    const saved = await getHistoryStore().latestPlan(teamId).catch(() => null);
+    if (body.use_saved !== false && saved) {
+      plan = saved.plan as unknown as GameweekPlan;
+    } else {
+      plan = (await buildLiveGameweekPlan(teamId)).plan;
+    }
+    const comparison = comparePlans(messagePlan, plan);
+    return res.json({ ...comparison, plan_source: saved && body.use_saved !== false ? "saved" : "live" });
+  } catch (error: any) {
+    return res.status(503).json({ error: "verification_unavailable", detail: error?.message || "no plan to compare against" });
+  }
+});
+
+/**
+ * Duplicate message guard. The message workflow asks here before it sends; the
+ * same plan, gameweek and channel can only be recorded once.
+ */
+app.post("/api/gameweek-plan/message-log", async (req: Request, res: Response) => {
+  const body = (req.body || {}) as Record<string, any>;
+  const teamId = parseTeamId(body.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  const gameweek = parseInt(String(body.gameweek || ""), 10);
+  const channel = String(body.channel || "app_chat");
+  if (!teamId || !Number.isFinite(gameweek)) {
+    return res.status(400).json({ error: "team_id and gameweek are required." });
+  }
+
+  const store = getHistoryStore();
+  const saved = await store.latestPlan(teamId, gameweek).catch(() => null);
+  const key = String(body.idempotency_key || `${teamId}:GW${gameweek}:${saved?.plan_hash || "no-plan"}:${channel}`);
+  try {
+    const result = await store.recordMessage({
+      idempotency_key: key,
+      team_id: teamId,
+      gameweek,
+      channel,
+      plan_id: saved?.id || null,
+      status: body.status ? String(body.status) : "sent",
+      detail: body.detail ? String(body.detail) : null,
+    });
+    return res.json({ idempotency_key: key, duplicate: result.duplicate, plan_hash: saved?.plan_hash || null });
+  } catch (error: any) {
+    return res.status(503).json({ error: "message_log_unavailable", detail: error?.message || "store unavailable" });
+  }
+});
+
 app.get("*", (_req: Request, res: Response) => {
   res.redirect("/");
 });

@@ -25,6 +25,17 @@ function dataDir(): string {
   return process.env.DATA_DIR || path.join(process.cwd(), "data");
 }
 
+/**
+ * Tests must never touch the live ledger.
+ *
+ * The suite registers fake press-conference signals (a ruled-out Saka on player
+ * id 1), and before this guard those were written to data/availability.json and
+ * reloaded by the next real server boot, where they marked a fit player as out.
+ */
+function isTestEnv(): boolean {
+  return process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+}
+
 function storePath(): string {
   return path.join(dataDir(), "availability.json");
 }
@@ -33,6 +44,7 @@ export function saveAvailabilityState(
   overrides: Map<number, Record<string, any>>,
   news: Array<Record<string, any>>
 ): boolean {
+  if (isTestEnv()) return true;
   try {
     const dir = dataDir();
     fs.mkdirSync(dir, { recursive: true });
@@ -56,6 +68,7 @@ export function saveAvailabilityState(
 }
 
 export function loadAvailabilityState(): StoredAvailabilityState | null {
+  if (isTestEnv()) return null;
   try {
     const raw = fs.readFileSync(storePath(), "utf8");
     const parsed = JSON.parse(raw);
@@ -75,6 +88,7 @@ export function loadAvailabilityState(): StoredAvailabilityState | null {
 }
 
 export function clearStoredAvailabilityState(): boolean {
+  if (isTestEnv()) return true;
   try {
     fs.rmSync(storePath(), { force: true });
     return true;

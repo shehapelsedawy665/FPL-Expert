@@ -32,10 +32,22 @@ export const CHIP_ORDER: ChipName[] = ["WILDCARD", "FREE_HIT", "BENCH_BOOST", "T
  */
 export const CHIP_ALLOWANCE: Record<ChipName, { per_season: number; per_half: boolean }> = {
   WILDCARD: { per_season: 2, per_half: true },
-  FREE_HIT: { per_season: 1, per_half: false },
-  BENCH_BOOST: { per_season: 1, per_half: false },
-  TRIPLE_CAPTAIN: { per_season: 1, per_half: false },
+  FREE_HIT: { per_season: 2, per_half: true },
+  BENCH_BOOST: { per_season: 2, per_half: true },
+  TRIPLE_CAPTAIN: { per_season: 2, per_half: true },
 };
+
+/**
+ * Chip copies expire with the half of the season.
+ *
+ * The official API states it per chip: every chip has a first-half copy with
+ * `stop_event: 19` and a second-half copy with `start_event: 20`. So an unused
+ * first-half Free Hit is lost at the GW19 deadline (not at the end of the
+ * season), and a fresh copy of every chip unlocks for GW20.
+ */
+export const CHIP_FIRST_HALF_END = 19;
+export const CHIP_SECOND_HALF_START = 20; 
+
 
 /** Expected-point gains at which a chip is worth playing or worth watching. */
 /**
@@ -69,6 +81,12 @@ export interface ChipAvailability {
   available: boolean;
   used_events: number[];
   detail: string;
+  /** Last gameweek the current copy can be played in; null when it does not expire. */
+  expires_after_gameweek?: number | null;
+  /** Gameweek from which the current copy is playable (second-half copies). */
+  unlocks_at_gameweek?: number | null;
+  /** Plain sentence about when the copy dies; null when it does not. */
+  expiry_note?: string | null;
 }
 
 export interface PoolPlayer {
@@ -96,8 +114,10 @@ function normaliseChipName(raw: any): ChipName | null {
  */
 export function deriveChipAvailability(
   history: Record<string, any> | null | undefined,
-  currentGameweek: number
+  currentGameweek: number,
+  options: { firstHalfEnd?: number } = {}
 ): ChipAvailability[] {
+  const firstHalfEnd = Number.isFinite(options.firstHalfEnd) ? Number(options.firstHalfEnd) : CHIP_FIRST_HALF_END;
   const used: Record<ChipName, number[]> = {
     WILDCARD: [],
     FREE_HIT: [],
@@ -114,12 +134,14 @@ export function deriveChipAvailability(
     }
   }
 
-  const half = halfOfSeason(currentGameweek);
+  const half: 1 | 2 = currentGameweek <= firstHalfEnd ? 1 : 2;
 
   return CHIP_ORDER.map((chip) => {
     const rule = CHIP_ALLOWANCE[chip];
     const usedEvents = used[chip].slice().sort((a, b) => a - b);
-    const usedInHalf = usedEvents.filter((event) => halfOfSeason(event) === half).length;
+    const usedInHalf = usedEvents.filter((event) =>
+      half === 1 ? event <= firstHalfEnd : event > firstHalfEnd
+    ).length;
     const usedCount = rule.per_half ? usedInHalf : usedEvents.length;
     const allowance = rule.per_half ? rule.per_season / 2 : rule.per_season;
     const available = usedCount < allowance;
@@ -127,12 +149,23 @@ export function deriveChipAvailability(
       ? `Used in GW${usedEvents.join(", GW")}`
       : "Not used yet this season";
 
+    // An unused first-half copy dies at the first-half deadline; a second-half
+    // copy is playable from the gameweek after it.
+    const expiresAfter = half === 1 ? firstHalfEnd : null;
+    const unlocksAt = half === 1 ? null : firstHalfEnd + 1;
+
     return {
       chip,
       label: CHIP_LABELS[chip],
       available,
       used_events: usedEvents,
       detail,
+      expiry_note:
+        available && expiresAfter
+          ? `This copy must be played by the GW${expiresAfter} deadline or it is lost.`
+          : null,
+      expires_after_gameweek: available ? expiresAfter : null,
+      unlocks_at_gameweek: available ? unlocksAt : null,
     };
   });
 }
@@ -328,6 +361,8 @@ export interface ChipRecommendation {
   used_events: number[];
   estimated_gain: number | null;
   reason: string;
+  /** Last gameweek this chip copy can be played in, when it expires. */
+  expires_after_gameweek?: number | null;
 }
 
 function statusFor(chip: ChipName, gain: number): ChipStatus {
@@ -348,7 +383,20 @@ export function evaluateChips(context: ChipContext): ChipRecommendation[] {
   for (const item of availability) byChip[item.chip] = item;
 
   return CHIP_ORDER.map((chip) => {
+    const evaluated = evaluateOne(chip, byChip[chip], context);
     const info = byChip[chip];
+    const expires = evaluated.available && info ? info.expires_after_gameweek ?? null : null;
+    const note = evaluated.available && info ? info.expiry_note : null;
+    return {
+      ...evaluated,
+      expires_after_gameweek: expires,
+      reason: note ? `${evaluated.reason} ${note}`.trim() : evaluated.reason,
+    };
+  });
+}
+
+function evaluateOne(chip: ChipName, info: ChipAvailability | undefined, context: ChipContext): ChipRecommendation {
+  {
     const available = info ? info.available : true;
     const usedEvents = info ? info.used_events : [];
     const label = CHIP_LABELS[chip];
@@ -365,6 +413,17 @@ export function evaluateChips(context: ChipContext): ChipRecommendation[] {
       };
     }
 
+    return buildRecommendation(chip, label, usedEvents, context);
+  }
+}
+
+function buildRecommendation(
+  chip: ChipName,
+  label: string,
+  usedEvents: number[],
+  context: ChipContext
+): ChipRecommendation {
+  {
     let gain: number | null = null;
     let reason = "";
 
@@ -442,7 +501,7 @@ export function evaluateChips(context: ChipContext): ChipRecommendation[] {
       estimated_gain: gain,
       reason,
     };
-  });
+  }
 }
 
 export function summariseChips(recommendations: ChipRecommendation[]): {

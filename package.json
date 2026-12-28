@@ -11,9 +11,11 @@
   },
   "dependencies": {
     "@google/genai": "^2.22.0",
+    "@types/pg": "^8.23.1",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "nunjucks": "^3.2.4"
+    "nunjucks": "^3.2.4",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
