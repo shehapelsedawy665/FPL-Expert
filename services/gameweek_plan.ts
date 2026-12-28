@@ -360,6 +360,28 @@ export function validateGameweekPlan(plan: any): string[] {
   return problems;
 }
 
+/**
+ * The part of a plan that identifies it.
+ *
+ * Everything here is decision-relevant. Fetch timestamps, generation time and
+ * the live/saved label are excluded: a cache refresh that returns the same
+ * picks must not look like a new snapshot.
+ */
+export function planIdentity(plan: GameweekPlan): Record<string, any> {
+  return {
+    ...plan,
+    generated_at: null,
+    source: null,
+    disclosure: null,
+    data_freshness: {
+      ...plan.data_freshness,
+      fetched_at: null,
+      age_minutes: null,
+      is_stale: null,
+    },
+  };
+}
+
 /** Plain text block for the message workflow. Facts only; the wording is the message's. */
 export function renderPlanText(plan: GameweekPlan): string {
   const lines: string[] = [];

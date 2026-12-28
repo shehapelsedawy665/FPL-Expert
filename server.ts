@@ -90,10 +90,12 @@ import {
   renderPlanText,
   validateGameweekPlan,
   GAMEWEEK_PLAN_VERSION,
+  planIdentity,
   type GameweekPlan,
 } from "./services/gameweek_plan";
 import { comparePlans, type MessagePlan } from "./services/plan_comparison";
 import { getHistoryStore, planHash } from "./services/history_store";
+import { INTERNAL_KEY_HEADER, internalSecret, verifyInternalKey, limiterFor, redactErrorDetail } from "./services/internal_auth";
 import { classifyProjectionFilter, filterProjectionPlayers } from "./services/projection_filters";
 import {
   buildLeagueComparison,
@@ -2581,15 +2583,38 @@ app.get("/api/rankings", (_req: Request, res: Response) => {
 // analysis, transfer engine and chip engine the pages already use.
 // ---------------------------------------------------------------------------
 
-/** Fields that change on every call and so must not change a plan's identity. */
-function planForHash(plan: GameweekPlan): Record<string, any> {
-  return {
-    ...plan,
-    generated_at: null,
-    source: null,
-    disclosure: null,
-    data_freshness: { ...plan.data_freshness, age_minutes: null, is_stale: null },
-  };
+/**
+ * Guard for the internal write routes.
+ *
+ * Order matters: rate limit first (a stranger must not get to hammer the key
+ * check), then the shared secret. Fails closed when no secret is configured.
+ */
+function guardInternal(req: Request, res: Response, route: string): boolean {
+  const limit = limiterFor(route);
+  const key = `${route}:${req.ip || req.socket.remoteAddress || "unknown"}`;
+  const decision = limit(key);
+  if (!decision.allowed) {
+    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+    res.status(429).json({ error: "rate_limited", retry_after_seconds: decision.retryAfterSeconds });
+    return false;
+  }
+
+  const secret = internalSecret();
+  if (!secret) {
+    // Never fall back to "open": an unconfigured deployment refuses writes.
+    return (res.status(503).json({ error: "internal_api_not_configured" }), false);
+  }
+  if (!verifyInternalKey(req.header(INTERNAL_KEY_HEADER), secret)) {
+    return (res.status(401).json({ error: "unauthorized" }), false);
+  }
+  return true;
+}
+
+/** Store failures are logged with detail server-side and answered generically. */
+function storeUnavailable(res: Response, route: string, error: any, code = "store_unavailable"): void {
+  const detail = redactErrorDetail(String(error?.message || error || "unknown error"));
+  console.error(`[${route}] store error: ${detail}`);
+  res.status(503).json({ error: code });
 }
 
 async function buildLiveGameweekPlan(teamId: number): Promise<{ plan: GameweekPlan; bootstrap: Record<string, any> }> {
@@ -2673,34 +2698,14 @@ app.get("/api/gameweek-plan", async (req: Request, res: Response) => {
       return res.status(500).json({ error: "invalid_plan", problems });
     }
 
-    const hash = planHash(planForHash(plan));
-    const saved = await store
-      .savePlan({
-        team_id: teamId,
-        gameweek: plan.gameweek,
-        deadline: plan.deadline,
-        generated_at: plan.generated_at,
-        engine_version: plan.engine.version,
-        model_version: plan.engine.model_version,
-        plan_hash: hash,
-        plan,
-      })
-      .catch((error: any) => ({ id: "", inserted: false, error: String(error?.message || error) }));
-
-    await store
-      .recordDataSource({
-        source: "fpl_bootstrap",
-        fetched_at: plan.data_freshness.fetched_at || plan.generated_at,
-        gameweek: plan.gameweek,
-        payload_hash: hash,
-        status: "ok",
-      })
-      .catch(() => undefined);
-
+    // Reading is a read: no snapshot is written and no data-source row is
+    // recorded here. Persisting the plan is POST /api/gameweek-plan/snapshot.
+    const hash = planHash(planIdentity(plan));
     return send(plan, {
       plan_version: GAMEWEEK_PLAN_VERSION,
       plan_hash: hash,
-      saved,
+      persisted: false,
+      persist_with: "POST /api/gameweek-plan/snapshot",
       saved_before_deadline: plan.deadline ? Date.now() < Date.parse(plan.deadline) : null,
       store: store.kind,
       upstream_snapshot: bootstrap?.snapshot?.snapshot_id || null,
@@ -2729,11 +2734,74 @@ app.get("/api/gameweek-plan", async (req: Request, res: Response) => {
 });
 
 /**
+ * Store the authoritative plan (internal only).
+ *
+ * This is the only route that writes a snapshot, so a page refresh or a second
+ * reader cannot create one. The sender calls it before the deadline, then sends
+ * the message; the plan it sends is identified by the returned plan_hash.
+ */
+app.post("/api/gameweek-plan/snapshot", async (req: Request, res: Response) => {
+  if (!guardInternal(req, res, "snapshot")) return;
+
+  const body = (req.body || {}) as Record<string, any>;
+  const teamId = parseTeamId(body.team_id) || parseTeamId(req.query.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
+  if (!teamId) return res.status(400).json({ error: "team_id is required." });
+
+  try {
+    const { plan } = await buildLiveGameweekPlan(teamId);
+    const problems = validateGameweekPlan(plan);
+    if (problems.length) return res.status(500).json({ error: "invalid_plan", problems });
+
+    const hash = planHash(planIdentity(plan));
+    const store = getHistoryStore();
+    const saved = await store.savePlan({
+      team_id: teamId,
+      gameweek: plan.gameweek,
+      deadline: plan.deadline,
+      generated_at: plan.generated_at,
+      engine_version: plan.engine.version,
+      model_version: plan.engine.model_version,
+      plan_hash: hash,
+      plan,
+    });
+
+    await store
+      .recordDataSource({
+        source: "fpl_bootstrap",
+        fetched_at: plan.data_freshness.fetched_at || plan.generated_at,
+        gameweek: plan.gameweek,
+        payload_hash: hash,
+        status: "ok",
+      })
+      .catch((error: any) => {
+        // The snapshot is already stored; a missing timestamp row must not
+        // turn a successful save into a failure.
+        console.error(`[snapshot] data source log failed: ${redactErrorDetail(String(error?.message || error))}`);
+      });
+
+    return res.json({
+      plan_hash: hash,
+      snapshot_id: saved.id,
+      inserted: saved.inserted,
+      gameweek: plan.gameweek,
+      deadline: plan.deadline,
+      generated_at: plan.generated_at,
+      model_version: plan.engine.model_version,
+      store: store.kind,
+      saved_before_deadline: plan.deadline ? Date.now() < Date.parse(plan.deadline) : null,
+    });
+  } catch (error: any) {
+    return storeUnavailable(res, "snapshot", error, "snapshot_unavailable");
+  }
+});
+
+/**
  * Verification endpoint: the old message logic as an independent check.
  * Post the picks and numbers a message carried; get back every disagreement
  * with the mechanism that explains it. It never changes the authoritative plan.
  */
 app.post("/api/gameweek-plan/verify", async (req: Request, res: Response) => {
+  if (!guardInternal(req, res, "verify")) return;
   const body = (req.body || {}) as Record<string, any>;
   const teamId = parseTeamId(body.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
   if (!teamId) return res.status(400).json({ error: "Provide a valid team_id." });
@@ -2750,7 +2818,7 @@ app.post("/api/gameweek-plan/verify", async (req: Request, res: Response) => {
     const comparison = comparePlans(messagePlan, plan);
     return res.json({ ...comparison, plan_source: saved && body.use_saved !== false ? "saved" : "live" });
   } catch (error: any) {
-    return res.status(503).json({ error: "verification_unavailable", detail: error?.message || "no plan to compare against" });
+    return storeUnavailable(res, "verify", error, "verification_unavailable");
   }
 });
 
@@ -2759,6 +2827,7 @@ app.post("/api/gameweek-plan/verify", async (req: Request, res: Response) => {
  * same plan, gameweek and channel can only be recorded once.
  */
 app.post("/api/gameweek-plan/message-log", async (req: Request, res: Response) => {
+  if (!guardInternal(req, res, "message-log")) return;
   const body = (req.body || {}) as Record<string, any>;
   const teamId = parseTeamId(body.team_id) || parseTeamId(readTeamCookie(req.headers.cookie));
   const gameweek = parseInt(String(body.gameweek || ""), 10);
@@ -2768,7 +2837,10 @@ app.post("/api/gameweek-plan/message-log", async (req: Request, res: Response) =
   }
 
   const store = getHistoryStore();
-  const saved = await store.latestPlan(teamId, gameweek).catch(() => null);
+  const saved = await store.latestPlan(teamId, gameweek).catch((error: any) => {
+    console.error(`[message-log] latest plan lookup failed: ${redactErrorDetail(String(error?.message || error))}`);
+    return null;
+  });
   const key = String(body.idempotency_key || `${teamId}:GW${gameweek}:${saved?.plan_hash || "no-plan"}:${channel}`);
   try {
     const result = await store.recordMessage({
@@ -2782,7 +2854,7 @@ app.post("/api/gameweek-plan/message-log", async (req: Request, res: Response) =
     });
     return res.json({ idempotency_key: key, duplicate: result.duplicate, plan_hash: saved?.plan_hash || null });
   } catch (error: any) {
-    return res.status(503).json({ error: "message_log_unavailable", detail: error?.message || "store unavailable" });
+    return storeUnavailable(res, "message-log", error, "message_log_unavailable");
   }
 });
 

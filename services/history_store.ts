@@ -101,7 +101,13 @@ export class MemoryHistoryStore implements HistoryStore {
 
   async recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }> {
     const existing = this.messages.find((item) => item.idempotency_key === row.idempotency_key);
-    if (existing) return { duplicate: true, id: existing.idempotency_key };
+    if (existing) {
+      // Only a recorded send blocks a resend. A failed attempt stays retryable.
+      if (existing.status === "sent") return { duplicate: true, id: existing.idempotency_key };
+      existing.status = row.status || "sent";
+      existing.detail = row.detail || null;
+      return { duplicate: false, id: existing.idempotency_key };
+    }
     this.messages.push({ status: "sent", ...row });
     return { duplicate: false, id: row.idempotency_key };
   }
@@ -172,8 +178,20 @@ export class FileHistoryStore implements HistoryStore {
     } catch {
       entries = [];
     }
-    if (entries.some((item) => item.idempotency_key === row.idempotency_key)) {
+    if (entries.some((item) => item.idempotency_key === row.idempotency_key && item.status === "sent")) {
       return { duplicate: true, id: row.idempotency_key };
+    }
+    const existingIndex = entries.findIndex((item) => item.idempotency_key === row.idempotency_key);
+    if (existingIndex >= 0) {
+      // A failed attempt is retryable: keep the row, record the new outcome.
+      entries[existingIndex] = {
+        ...entries[existingIndex],
+        status: row.status || "sent",
+        detail: row.detail || null,
+        plan_id: row.plan_id || entries[existingIndex].plan_id || null,
+      };
+      await writeAtomic(file, JSON.stringify(entries, null, 2));
+      return { duplicate: false, id: row.idempotency_key };
     }
     entries.push({ status: "sent", ...row });
     await writeAtomic(file, JSON.stringify(entries, null, 2));
@@ -411,11 +429,22 @@ export class PostgresHistoryStore implements HistoryStore {
 
   async recordMessage(row: MessageDeliveryRow): Promise<{ duplicate: boolean; id: string }> {
     const pool = this.requirePool();
-    const inserted = await pool.query(
-      `INSERT INTO message_deliveries (team_id, gameweek, channel, idempotency_key, plan_id, status, detail)
+    // One statement decides it: insert, or reopen a row that never reached
+    // "sent". A row already marked sent is left alone, so the conflict returns
+    // no row and the caller knows it is a duplicate. This is atomic, so two
+    // concurrent attempts cannot both come back as a first send.
+    const result = await pool.query(
+      `INSERT INTO message_deliveries
+         (team_id, gameweek, channel, idempotency_key, plan_id, status, detail)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (idempotency_key) DO NOTHING
-       RETURNING id`,
+       ON CONFLICT (idempotency_key) DO UPDATE
+         SET status = EXCLUDED.status,
+             detail = EXCLUDED.detail,
+             plan_id = COALESCE(EXCLUDED.plan_id, message_deliveries.plan_id),
+             attempt_count = message_deliveries.attempt_count + 1,
+             last_attempt_at = now()
+         WHERE message_deliveries.status <> 'sent'
+       RETURNING id, status`,
       [
         row.team_id,
         row.gameweek,
@@ -426,7 +455,8 @@ export class PostgresHistoryStore implements HistoryStore {
         row.detail || null,
       ]
     );
-    return { duplicate: inserted.rowCount === 0, id: String(inserted.rows[0]?.id ?? "") };
+    if (result.rowCount === 0) return { duplicate: true, id: "" };
+    return { duplicate: false, id: String(result.rows[0]?.id ?? "") };
   }
 
   async recordDataSource(row: DataSourceRow): Promise<void> {
